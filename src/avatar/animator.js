@@ -4,8 +4,9 @@
 // cycle at two depths, its phase advancing with distance travelled so the feet
 // stay planted at any speed. Writes only to bones and the avatar root's
 // rotation / position.y (the player group owns world placement).
+import { Euler, Quaternion } from 'three'
 import { ANIM } from '../config.js'
-import { PlayerRig, PoseBuffer } from './rig.js'
+import { BONE_INDEX, PlayerRig, PoseBuffer } from './rig.js'
 
 const TAU = Math.PI * 2
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
@@ -18,6 +19,23 @@ const kneeCurve = (phase) => {
 }
 
 const L = ANIM.locomotion
+const DEG = Math.PI / 180
+const euler = new Euler()
+const delta = new Quaternion()
+const sampled = [0, 0, 0]
+
+// One Boxity clip track [[time, xDeg, yDeg, zDeg], ...] at time t: smoothstep between keys, clamped.
+function sampleTrack(keys, t) {
+  let a = keys[0]
+  let b = a
+  for (let i = 1; i < keys.length && b[0] < t; i++) {
+    a = b
+    b = keys[i]
+  }
+  const s = b[0] > a[0] ? ease(clamp((t - a[0]) / (b[0] - a[0]), 0, 1)) : 1
+  for (let j = 0; j < 3; j++) sampled[j] = a[j + 1] + (b[j + 1] - a[j + 1]) * s
+  return sampled
+}
 
 export function makeAnimator(root) {
   if (!root) return null
@@ -44,6 +62,48 @@ class PlayerAnimator {
     this.idleTime = 0
     this.airTime = 0
     this.bank = 0
+    this.nodes = root.nodes ?? {}
+    this.rest = new Map() // bone name -> bind rotation, for the clips' degree deltas
+    this.walk = null // the player's Boxity walk, replacing our own
+    this.walkTime = 0
+    this.emote = null
+    this.emoteTime = 0
+    this.emoteWeight = 0
+  }
+
+  // clip: { len, loop, tracks } from Boxity's catalogue; null stops.
+  playEmote(clip, at = 0) {
+    if (clip) this.emoteTime = at
+    this.emoteOn = !!clip
+    if (clip) this.emote = clip
+  }
+
+  applyClip(clip, time, weight) {
+    const t = clip.loop ? time % clip.len : Math.min(time, clip.len)
+    for (const name in clip.tracks) {
+      const bone = this.nodes[name]
+      if (!bone?.isBone) continue // unknown bones are ignored
+      if (!this.rest.has(name)) this.rest.set(name, this.rig.bindings.find((b) => b.bone === bone)?.rest ?? bone.quaternion.clone())
+      const v = sampleTrack(clip.tracks[name], t)
+      delta.setFromEuler(euler.set(v[0] * DEG, v[1] * DEG, v[2] * DEG, 'XYZ')).premultiply(this.rest.get(name))
+      bone.quaternion.slerp(delta, weight)
+    }
+  }
+
+  updateClips(dt, input) {
+    // Offset bones are only ever moved by clips: put them back first.
+    for (const [name, rest] of this.rest) if (!(name in BONE_INDEX)) this.nodes[name].quaternion.copy(rest)
+    const walking = this.walk && this.state === 'run'
+    if (walking) {
+      this.walkTime += dt * (input.speed / L.runSpeed) * 1.6
+      this.applyClip(this.walk, this.walkTime, 1)
+    }
+    if (!this.emote) return
+    if (input.speed > L.idleSpeed || !input.grounded || (!this.emote.loop && this.emoteTime > this.emote.len)) this.emoteOn = false
+    this.emoteTime += dt
+    this.emoteWeight = clamp(this.emoteWeight + (this.emoteOn ? dt : -dt) / 0.12, 0, 1)
+    if (this.emoteWeight > 0) this.applyClip(this.emote, this.emoteTime, this.emoteWeight)
+    else this.emote = null
   }
 
   dispose() {
@@ -60,6 +120,7 @@ class PlayerAnimator {
     this.writePose(dt, input)
     this.blend(dt)
     this.rig.applyPose(this.output)
+    if (this.walk || this.emote || this.rest.size) this.updateClips(dt, input)
     this.applyVisual(dt, input)
   }
 

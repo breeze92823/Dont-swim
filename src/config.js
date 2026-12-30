@@ -1,8 +1,8 @@
 // Every tunable constant lives here; the rest of src/ holds no theme values.
 
 // --- Identity -------------------------------------------------------------
-export const GAME_SLUG = 'bowling-roll' // slug registered on bloxity.io
-export const GAME_TITLE = 'Bowling Roll'
+export const GAME_SLUG = 'dont-swim' // slug registered on bloxity.io, also the hosting id
+export const GAME_TITLE = "Don't Swim"
 
 // Forces the Bloxity SDK and avatar CDN to be treated as unavailable (see .env.example).
 export const DEV_MODE = import.meta.env.VITE_DEV_MODE === 'true'
@@ -36,8 +36,8 @@ export const PHYSICS = {
   gravity: -22, // m/s^2 for dynamic bodies and the player
   fixedStep: 1 / 60, // s per physics tick; rendering interpolates between ticks
   maxSubSteps: 5, // a long frame never runs more ticks than this
-  walkSpeed: 8, // m/s
-  sprintSpeed: 14, // m/s with Shift held
+  walkSpeed: 7, // m/s
+  sprintSpeed: 10.5, // m/s with Shift held
   accel: 70, // m/s^2 toward the target velocity on the ground
   airAccel: 22, // m/s^2 steering while airborne
   decel: 60, // m/s^2 when no key is held
@@ -51,7 +51,7 @@ export const PHYSICS = {
   pushMass: 80, // kg the character weighs when shoving crates
   killY: -6, // sank this far: respawn
 }
-export const PLAYER_DIMS = { radius: 0.75, height: 1.8 } // capsule the character controller moves
+export const PLAYER_DIMS = { radius: 0.42, height: 1.8 } // capsule the character controller moves
 
 // --- Look ------------------------------------------------------------------
 export const RENDER = { exposure: 1.0 }
@@ -108,11 +108,14 @@ export const MATERIAL_PBR = {
 
 // --- Graphics presets, picked by the Bloxity graphics_quality setting ----------
 export const GRAPHICS_PRESETS = {
-  Low: { shadows: false, shadowMap: 512, antialias: false, dpr: 1, bloom: false, particles: 0.35 },
-  Medium: { shadows: true, shadowMap: 1024, antialias: false, dpr: 1.25, bloom: false, particles: 0.6 },
-  High: { shadows: true, shadowMap: 2048, antialias: true, dpr: 2, bloom: true, particles: 1 },
-  Ultra: { shadows: true, shadowMap: 4096, antialias: true, dpr: 2, bloom: true, particles: 1 },
+  Low: { dpr: 1, particles: 0.35, farAnim: 3, water: false },
+  Medium: { dpr: 1.35, particles: 0.65, farAnim: 2, water: true },
+  High: { dpr: 2, particles: 1, farAnim: 1, water: true },
+  Ultra: { dpr: 2, particles: 1, farAnim: 1, water: true }, // Boxity's fourth level: same as High here
 }
+// Automatic quality (hub/quality.js): below `low` FPS for a few seconds it steps down (first the
+// resolution, then the preset), and only creeps back up after a long smooth stretch.
+export const AUTO_QUALITY = { low: 50, high: 58, sampleSeconds: 3, minScale: 0.6, upAfter: 20 }
 
 // Bloom (postfx.js): only HDR-bright pixels (above threshold, linear, before
 // tone mapping) glow: neon rails, waterfall, VIP gate, particles. Sunlit sand
@@ -127,20 +130,20 @@ export const NEON = { k: 3.5, plainMax: 1.2 }
 // is a full-screen multi-pass blur, so it stays off on phones).
 export const COARSE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 export const DEFAULT_GRAPHICS = COARSE_POINTER ? 'Medium' : 'High'
-export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6 }
+export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, particles: 0.65 }
 
 // The preset to render with on this device.
 export function graphicsPreset(name) {
   const p = GRAPHICS_PRESETS[name] ?? GRAPHICS_PRESETS[DEFAULT_GRAPHICS]
   if (!COARSE_POINTER) return p
   const cap = MOBILE_GRAPHICS_CAP
-  return { ...p, dpr: Math.min(p.dpr, cap.dpr), shadowMap: Math.min(p.shadowMap, cap.shadowMap), bloom: false, particles: Math.min(p.particles, cap.particles) }
+  return { ...p, dpr: Math.min(p.dpr, cap.dpr), particles: Math.min(p.particles, cap.particles) }
 }
 
 // --- Touch controls (touch.js) --------------------------------------------------
 export const TOUCH = {
   deadZone: 0.12, // fraction of the joystick radius that does nothing
-  lookScale: 1.5, // touch drag pixels -> look, relative to a mouse pixel
+  lookScale: 1.15, // touch drag pixels -> look, relative to a mouse pixel
   pinchPixelsPerNotch: 30, // finger spread change that equals one wheel notch
 }
 
@@ -149,17 +152,17 @@ export const CAMERA = {
   fov: 70,
   near: 0.1,
   far: 1200,
-  startPitch: 0.14, // radians above the horizon (low chase cam)
-  minPitch: -0.35,
+  startPitch: 0.3, // radians above the horizon
+  minPitch: -0.12,
   maxPitch: 1.25,
   firstPersonPitch: 1.45, // |pitch| limit looking up/down in player mode
   eyeHeight: 0.92, // eye height as a fraction of player height (player mode)
-  distance: 12.4, // resting boom length, m
-  minDistance: 2.5, // wheel in past this enters player mode
-  maxDistance: 26,
+  distance: 8.6, // resting boom length, m
+  minDistance: 3,
+  maxDistance: 15,
   followLerp: 14, // 1/s: the one smoothing stage, on the point the camera follows
   targetHeight: 1.2, // look-at point as a fraction of player height
-  lookSensitivity: 0.0026, // rad per pixel of mouse movement
+  lookSensitivity: 0.0052, // rad per pixel of mouse movement
   zoomStep: 0.9, // m per wheel notch
   zoomEase: 12, // 1/s the zoom glides to its target
   speedFov: 6, // degrees the FOV widens at sprint speed
@@ -171,10 +174,11 @@ export const CAMERA = {
 // SDK setting keys this game listens for; registering a listener makes the control
 // appear in the portal's settings menu.
 export const SETTINGS = {
+  master_volume: { def: '80', type: 'number', min: 0, max: 100 },
+  music_volume: { def: '80', type: 'number', min: 0, max: 100 },
   graphics_quality: { def: DEFAULT_GRAPHICS, type: 'enum', values: ['Low', 'Medium', 'High', 'Ultra'] },
   camera_sensitivity: { def: '1', type: 'number', min: 0.1, max: 5 },
   show_fps: { def: 'false', type: 'bool' },
-  fullscreen: { def: 'false', type: 'bool' },
 }
 
 // The base rig, measured from player.glb: origin at the feet, 6.4 units tall at bind pose.
@@ -255,7 +259,16 @@ export const ANIM = {
   transitions: { toLocomotion: 0.14, toAirborne: 0.12, toLanding: 0.06 }, // s to blend a pose change
 }
 
-export const FONT_FAMILY = 'Fredoka'
+export const FONT_FAMILY = 'Grandstander'
+export const FONT = `${FONT_FAMILY}, Fredoka, "Arial Rounded MT Bold", sans-serif`
+
+// --- Multiplayer (net/) ------------------------------------------------------------
+export const NET = {
+  room: 'hub',
+  sendMs: 80, // how often our movement goes out
+  delayMs: 170, // others are drawn this far in the past, between two known positions
+  giveUpMs: 60000, // one connection attempt's budget (a cold server start takes up to ~45 s)
+}
 
 export function clamp(n, min, max) {
   return n < min ? min : n > max ? max : n

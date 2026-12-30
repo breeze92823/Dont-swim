@@ -12,10 +12,10 @@
 // Bones keep identity rotations (the real rig's twisted limb frames only
 // matter for its skin weights), so a parent-space X swing is still the
 // forward/back flexion axis, as animator.js assumes.
-import { Bone, BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
+import { Bone, BoxGeometry, CylinderGeometry, Group, Matrix4, Mesh, MeshLambertMaterial } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import { CHARACTER_COLORS, MATERIAL_PBR, PLAYER_DIMS, RIG_HEIGHT } from '../config.js'
+import { CHARACTER_COLORS, PLAYER_DIMS, RIG_HEIGHT } from '../config.js'
 
 const { skin: SKIN, suit: SUIT, hair: HAIR } = CHARACTER_COLORS
 
@@ -39,7 +39,7 @@ function cached(key, make) {
   return cache[key] || (cache[key] = make())
 }
 
-const mat = (opts) => new MeshStandardMaterial({ ...MATERIAL_PBR.PLAYER, ...opts })
+const mat = (opts) => new MeshLambertMaterial(opts)
 
 function part(geo, material, x, y, z) {
   const m = new Mesh(geo, material)
@@ -110,6 +110,15 @@ function dress(bones) {
   bones.neck1.add(part(geo.hairBack, m.hair, 0, HEAD_Y * 1.15, -0.28))
 }
 
+// root.restInverse[bone]: takes a point in model space (feet at 0, 6.4 tall) into that bone's space in
+// the rest pose. Accessories and held items are placed with it.
+function captureRest(root) {
+  root.updateMatrixWorld(true)
+  const model = new Matrix4().copy(root.matrixWorld).invert()
+  root.restInverse = {}
+  for (const name in root.nodes) if (root.nodes[name].isBone) root.restInverse[name] = new Matrix4().multiplyMatrices(model, root.nodes[name].matrixWorld).invert()
+}
+
 // Returns a Group shaped like a loaded avatar's result: `nodes` (name ->
 // node) and `animations` (none — animator.js falls back to its generated
 // gait) stashed on the root, already scaled from rig units to game metres.
@@ -124,6 +133,7 @@ export function buildDefaultCharacter() {
   root.traverse((o) => {
     if (o.name) root.nodes[o.name] = o
   })
+  captureRest(root)
   root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
   return root
 }
@@ -131,11 +141,12 @@ export function buildDefaultCharacter() {
 // The shared Bloxity default character, bundled in public/avatars/player.glb
 // so it never depends on the CDN. Same return shape as buildDefaultCharacter().
 // Falls back to the procedural character if the file fails to load.
-let basePromise = null
-export async function loadBaseCharacter() {
+// `url`: a player's own uploaded character instead (same bones), loaded once per address.
+const rigs = new Map()
+export async function loadBaseCharacter(url = `${import.meta.env.BASE_URL}avatars/player.glb`) {
   try {
-    basePromise ||= new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}avatars/player.glb`)
-    const gltf = await basePromise
+    if (!rigs.has(url)) rigs.set(url, new GLTFLoader().loadAsync(url))
+    const gltf = await rigs.get(url)
     const root = cloneSkeleton(gltf.scene)
     root.name = 'character'
     root.traverse((o) => {
@@ -149,10 +160,11 @@ export async function loadBaseCharacter() {
     root.traverse((o) => {
       if (o.name) root.nodes[o.name] = o
     })
-    root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
+    captureRest(root)
+  root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
     return root
   } catch (err) {
-    basePromise = null
+    rigs.delete(url)
     console.warn('[defaultCharacter] player.glb failed to load, using procedural character', err)
     return buildDefaultCharacter()
   }

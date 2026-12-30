@@ -13,13 +13,14 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   Color,
   FrontSide,
-  MeshStandardMaterial,
+  Matrix4,
+  MeshLambertMaterial,
   NearestFilter,
   NearestMipmapLinearFilter,
   SRGBColorSpace,
   TextureLoader,
 } from 'three'
-import { MATERIAL_PBR, PLAYER_DIMS, PROPORTIONS, RIG, RIG_HEIGHT, clamp } from '../config.js'
+import { PLAYER_DIMS, PROPORTIONS, RIG, RIG_HEIGHT, clamp } from '../config.js'
 import { AVATAR_SLOTS, assetUrl, composedSkinUrl, describeItem, isEquipped, itemUrls, partUrl, skinUrl } from './cdn.js'
 
 const HAT_LIFT = 0.8
@@ -40,17 +41,12 @@ function ownMaterials(root) {
     if (!source) return
     let own = converted.get(source.uuid)
     if (!own) {
-      own = new MeshStandardMaterial({
+      own = new MeshLambertMaterial({
         map: source.map || null,
         color: source.color ? source.color.clone() : new Color(0xffffff),
         side: source.side ?? FrontSide,
         transparent: !!source.transparent,
         alphaTest: source.alphaTest || 0,
-        roughness: source.roughness ?? MATERIAL_PBR.PLAYER.roughness,
-        metalness: source.metalness ?? MATERIAL_PBR.PLAYER.metalness,
-        normalMap: source.normalMap || null,
-        roughnessMap: source.roughnessMap || null,
-        metalnessMap: source.metalnessMap || null,
       })
       converted.set(source.uuid, own)
     }
@@ -188,10 +184,25 @@ async function applyItem(root, slot, id) {
   object.traverse((o) => {
     if (!o.isMesh) return
     o.castShadow = true
-    o.material = new MeshStandardMaterial(
-      texture ? { map: texture, ...MATERIAL_PBR.PLAYER } : { color: '#cccccc', ...MATERIAL_PBR.PLAYER },
+    o.material = new MeshLambertMaterial(
+      texture ? { map: texture } : { color: '#cccccc' },
     )
   })
+  if (slot.origin) {
+    const place = (item, name, flip) => {
+      const bone = root.nodes[name]
+      const rest = root.restInverse?.[name]
+      if (!bone || !rest) return
+      item.matrixAutoUpdate = false
+      item.matrix.copy(rest)
+      if (flip) item.matrix.multiply(new Matrix4().makeScale(-1, 1, 1))
+      item.matrix.multiply(new Matrix4().makeTranslation(...slot.origin))
+      bone.add(item)
+    }
+    if (slot.mirror) place(object.clone(), slot.mirror, true)
+    place(object, slot.attach, false)
+    return
+  }
   // Hats are authored for the portal rig, whose renderer parents them to the
   // head bone lifted 0.8 up; at the bone origin they sink into the head.
   if (slot.at) object.position.set(...slot.at)
@@ -216,6 +227,9 @@ async function withForcedHead(equipped) {
 // `equipped` is the shape SDK.avatar.getEquipped() returns. `root` is a
 // character from avatar/character.js, whose `nodes` map names every rig node.
 // `signal` (optional AbortSignal) lets a caller cancel a stale load.
+// Gives the character its own materials (lit by the scene's one cheap light pair).
+export { ownMaterials }
+
 export async function attachEquippedAccessories(root, equipped, { signal, skinTextureUrl } = {}) {
   if (!root || !equipped) return
   try {

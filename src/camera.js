@@ -1,145 +1,83 @@
 import { inputState } from './input.js'
 import { player } from './player.js'
-import { segmentClear } from './physics.js'
-import { isFirstPerson, onModeChanged, setMode } from './modes.js'
-import { CAMERA, PHYSICS } from './config.js'
+import { segmentClear } from './collide.js'
+import { CAMERA } from './config.js'
+import { SPAWN } from './shared/layout.js'
 
-// One camera, two modes (modes.js). Character mode is a third-person chase cam
-// (ported from Clean Leaves for Loot): it owns its own yaw/pitch and orbits the
-// player, ONE smoothing stage on the followed point, eased wheel zoom, sprint
-// FOV, and a ray against static colliders pulls the boom in so it never sits
-// inside a wall. Player mode puts the camera at eye height looking along
-// yaw/pitch. Wheel in past minDistance -> player mode; wheel out -> character.
-const state = { yaw: 0, pitch: CAMERA.startPitch }
-const TELEPORT_DISTANCE = 15 // a same-frame jump bigger than this is a respawn: snap
-
-// Driven by the Bloxity `camera_sensitivity` setting.
+// Third-person camera: owns its yaw/pitch, one smoothing stage on the point it follows, eased zoom,
+// and a ray that pulls it in front of walls.
+const state = { yaw: SPAWN.yaw + Math.PI, pitch: CAMERA.startPitch }
+const followed = { x: SPAWN.x, y: 0, z: SPAWN.z }
 let sensitivity = 1
-export function setCameraSensitivity(value) {
-  sensitivity = value
-}
-export const getCameraSensitivity = () => sensitivity
-
-const followed = { x: 0, y: 0, z: 0 } // smoothed feet position
-const lastPlayerPos = { x: 0, y: 0, z: 0 }
-const look = { x: 0, y: 0, z: 0 }
-let initialised = false
 let zoomTarget = CAMERA.distance
-let zoomEased = CAMERA.distance
-let rush = 0 // eased 0..1 sprint factor
-let clearance = 1 // 0..1 of the boom the walls allow, eased back out
+let zoom = CAMERA.distance
+let nudge = 1 // 0.7 while in a party: a gentle move closer
+let nudged = 1
+let clearance = 1
+let shake = 0
+let shakeAllowed = true
+let time = 0
 
+export const setCameraSensitivity = (v) => (sensitivity = v)
 export const getYaw = () => state.yaw
-export const getPitch = () => state.pitch
-
-// Snaps the orbit to sit directly behind the player.
-export function syncYawToPlayer() {
-  state.yaw = player.facing + Math.PI
-}
+export const syncYawToPlayer = () => (state.yaw = player.facing + Math.PI)
+// Eases the view round to a yaw (joining and leaving a party); any drag takes over again.
+let turnTo = null
+export const turnCamera = (yaw) => (turnTo = yaw)
+export const setZoom = (metres) => (zoomTarget = metres)
+export const setZoomNudge = (v) => (nudge = v)
+export const setShakeAllowed = (on) => (shakeAllowed = on)
+export const addShake = (amount) => shakeAllowed && (shake = Math.min(1, shake + amount))
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
 
-// Entering first person keeps the view direction; leaving it backs the boom out
-// a little so a single wheel notch doesn't flip straight back in. (The
-// listener also runs once at registration; that call keeps the resting boom.)
-let modeSeen = false
-onModeChanged((mode) => {
-  const first = !modeSeen
-  modeSeen = true
-  if (first) return
-  if (mode === 'player') {
-    state.pitch = clamp(state.pitch * 0.5, -CAMERA.firstPersonPitch, CAMERA.firstPersonPitch) // + = looking down in both modes
-  } else {
-    state.pitch = CAMERA.startPitch
-    zoomTarget = zoomEased = CAMERA.minDistance + 2
+export function updateCamera(camera, dt) {
+  if (inputState.look.dx || inputState.look.dy) turnTo = null
+  if (turnTo !== null) {
+    const d = Math.atan2(Math.sin(turnTo - state.yaw), Math.cos(turnTo - state.yaw))
+    state.yaw += d * (1 - Math.exp(-5 * dt))
+    if (Math.abs(d) < 0.01) turnTo = null
   }
-})
-
-export function update(camera, dt) {
   state.yaw -= inputState.look.dx * CAMERA.lookSensitivity * sensitivity
-  state.pitch += inputState.look.dy * CAMERA.lookSensitivity * sensitivity
-  inputState.look.dx = 0
-  inputState.look.dy = 0
-  const fp = isFirstPerson()
-  state.pitch = fp ? clamp(state.pitch, -CAMERA.firstPersonPitch, CAMERA.firstPersonPitch) : clamp(state.pitch, CAMERA.minPitch, CAMERA.maxPitch)
+  state.pitch = clamp(state.pitch + inputState.look.dy * CAMERA.lookSensitivity * sensitivity, CAMERA.minPitch, CAMERA.maxPitch)
+  inputState.look.dx = inputState.look.dy = 0
+  if (inputState.zoom) zoomTarget = clamp(zoomTarget + inputState.zoom * CAMERA.zoomStep, CAMERA.minDistance, CAMERA.maxDistance)
+  inputState.zoom = 0
 
-  // Wheel: zoom the boom, or cross between the two modes at its inner end.
-  if (inputState.zoom !== 0) {
-    if (fp) {
-      if (inputState.zoom > 0) setMode('character')
-    } else {
-      const next = zoomTarget + inputState.zoom * CAMERA.zoomStep
-      if (next < CAMERA.minDistance && inputState.zoom < 0) setMode('player')
-      else zoomTarget = clamp(next, CAMERA.minDistance, CAMERA.maxDistance)
-    }
-    inputState.zoom = 0
-  }
-
-  const p = player.renderPosition
-  const jump = Math.hypot(p.x - lastPlayerPos.x, p.y - lastPlayerPos.y, p.z - lastPlayerPos.z)
-  const teleported = initialised && jump > TELEPORT_DISTANCE
-  lastPlayerPos.x = p.x
-  lastPlayerPos.y = p.y
-  lastPlayerPos.z = p.z
-  if (teleported) {
-    state.yaw = player.facing + Math.PI
-    state.pitch = fp ? 0 : CAMERA.startPitch
-  }
-
-  if (!initialised || teleported) {
-    followed.x = p.x
+  const p = player.position
+  if (Math.hypot(p.x - followed.x, p.z - followed.z) > 9) {
+    followed.x = p.x // a teleport: cut, don't sweep
     followed.y = p.y
     followed.z = p.z
     clearance = 1
-    initialised = true
-  } else if (fp) {
-    // First person: no horizontal lag (it reads as input delay); only steps are eased.
-    followed.x = p.x
-    followed.z = p.z
-    followed.y += (p.y - followed.y) * (1 - Math.exp(-25 * dt))
-  } else {
-    const t = dt > 0 ? 1 - Math.exp(-CAMERA.followLerp * dt) : 1
-    followed.x += (p.x - followed.x) * t
-    followed.y += (p.y - followed.y) * t
-    followed.z += (p.z - followed.z) * t
   }
+  const t = 1 - Math.exp(-CAMERA.followLerp * dt)
+  followed.x += (p.x - followed.x) * t
+  followed.y += (p.y - followed.y) * t * 0.7
+  followed.z += (p.z - followed.z) * t
+  zoom += (zoomTarget - zoom) * (1 - Math.exp(-CAMERA.zoomEase * dt))
+  nudged += (nudge - nudged) * (1 - Math.exp(-2.5 * dt))
 
-  // Sprint framing: FOV widens a little at speed.
-  const speed = Math.hypot(player.velocity.x, player.velocity.z)
-  const targetRush = clamp((speed - PHYSICS.walkSpeed) / (PHYSICS.sprintSpeed - PHYSICS.walkSpeed), 0, 1)
-  rush += (targetRush - rush) * (1 - Math.exp(-CAMERA.speedEase * dt))
-  const fov = CAMERA.fov + CAMERA.speedFov * rush
-  if (Math.abs(camera.fov - fov) > 0.01) {
-    camera.fov = fov
-    camera.updateProjectionMatrix()
-  }
-
-  if (fp) {
-    const eyeY = followed.y + player.dims.height * CAMERA.eyeHeight
-    const cp = Math.cos(state.pitch)
-    camera.position.set(followed.x, eyeY, followed.z)
-    camera.lookAt(followed.x - Math.sin(state.yaw) * cp, eyeY - Math.sin(state.pitch), followed.z - Math.cos(state.yaw) * cp)
-    return
-  }
-
-  zoomEased += (zoomTarget - zoomEased) * (1 - Math.exp(-CAMERA.zoomEase * dt))
-  const distance = Math.max(1, zoomEased)
-
-  look.x = followed.x
-  look.y = followed.y + player.dims.height * CAMERA.targetHeight
-  look.z = followed.z
-
+  // Upright phones see a narrow slice: stand further back.
+  const distance = zoom * nudged * (camera.aspect < 0.8 ? 1.25 : 1)
+  const lx = followed.x
+  const ly = followed.y + player.dims.height * 0.95
+  const lz = followed.z
   const cp = Math.cos(state.pitch)
-  const px = look.x + Math.sin(state.yaw) * cp * distance
-  const py = look.y + Math.sin(state.pitch) * distance
-  const pz = look.z + Math.cos(state.yaw) * cp * distance
-
-  // Never inside a solid: pull in to the first static collider between the
-  // player and the camera at once, and ease back out once it is clear.
-  const hit = segmentClear(look.x, look.y, look.z, px, py, pz)
-  const want = hit < 1 ? Math.max(0.08, hit - 0.05) : 1
+  const px = Math.sin(state.yaw) * cp * distance
+  const py = Math.sin(state.pitch) * distance
+  const pz = Math.cos(state.yaw) * cp * distance
+  const hit = segmentClear(lx, ly, lz, lx + px, ly + py, lz + pz)
+  const want = hit < 1 ? Math.max(0.12, hit - 0.05) : 1
   clearance = want < clearance ? want : clearance + (want - clearance) * (1 - Math.exp(-CAMERA.clearEase * dt))
 
-  camera.position.set(look.x + (px - look.x) * clearance, look.y + (py - look.y) * clearance, look.z + (pz - look.z) * clearance)
-  camera.lookAt(look.x, look.y, look.z)
+  camera.position.set(lx + px * clearance, Math.max(0.25, ly + py * clearance), lz + pz * clearance)
+  camera.lookAt(lx, ly, lz)
+  if (shake > 0.001) {
+    time += dt * 34
+    const s = shake * shake * 0.05
+    camera.rotation.x += Math.sin(time * 1.3) * s
+    camera.rotation.y += Math.sin(time * 1.7 + 2) * s
+    shake = Math.max(0, shake - dt * 1.8)
+  }
 }

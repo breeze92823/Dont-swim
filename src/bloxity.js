@@ -2,7 +2,11 @@
 // here may throw when the SDK is missing: a blocked sdk.bloxity.io leaves the
 // game fully playable on the default avatar and keyboard controls.
 // Docs: https://docs.bloxity.io/#html5
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GAME_SLUG, GAME_TITLE, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
+import { boxityEnv } from './boxityEnv.js'
+import { FAST_KEYS } from './shared/rules.js'
 
 export function sdk() {
   if (DEV_MODE) return null
@@ -24,6 +28,9 @@ const proportionListeners = new Set()
 const authListeners = new Set()
 const settingListeners = new Set()
 const respawnListeners = new Set()
+const emoteListeners = new Set()
+const chatListeners = new Set()
+const breakListeners = new Set()
 const unsubscribers = []
 
 function emit(listeners, ...args) {
@@ -61,6 +68,13 @@ export function onRespawnRequest(fn) {
   respawnListeners.add(fn)
   return () => respawnListeners.delete(fn)
 }
+
+// fn(emoteId | null) when the player picks an emote in Boxity's own wheel, or stops it.
+export const onEmote = (fn) => (emoteListeners.add(fn), () => emoteListeners.delete(fn))
+// fn({ userId, text, isLocalPlayer, seconds }) for every (already filtered) message in the room.
+export const onChat = (fn) => (chatListeners.add(fn), () => chatListeners.delete(fn))
+// fn(true) when an ad starts over the game, fn(false) when it is over.
+export const onAdBreak = (fn) => (breakListeners.add(fn), () => breakListeners.delete(fn))
 
 // --- Auth ---------------------------------------------------------------
 // The SDK fires onUserChanged immediately with a null user, then again once the
@@ -112,13 +126,7 @@ export function getPfp() {
   const raw = authState.user?.pfp || authState.guest?.pfp
   if (typeof raw !== 'string' || !raw) return ''
   try {
-    let base = 'https://static.bloxity.io'
-    try {
-      base = sdk()?.environment?.()?.staticUrl || base
-    } catch {
-      // Older SDK builds have no environment().
-    }
-    const url = new URL(raw, base)
+    const url = new URL(raw, boxityEnv().staticUrl)
     return /^https?:$/.test(url.protocol) ? url.href : ''
   } catch {
     return ''
@@ -127,6 +135,28 @@ export function getPfp() {
 
 // --- Init ---------------------------------------------------------------
 let initialised = false
+
+// Same ids as the server's BOARDS (Dont-swim-backend/src/boxity.ts). Declared here so Boxity shows its
+// trophy button; the scores themselves only ever come from the server.
+const BOARDS = [
+  { id: 'stage', label: 'Highest Stage' },
+  { id: 'wins', label: 'Most Wins' },
+  { id: 'coins', label: 'Top Coins', format: 'compact' },
+  { id: 'endless', label: 'Endless This Week', reset: 'weekly' },
+  ...FAST_KEYS.map((k) => {
+    const [mode, d] = k.split('-')
+    return { id: `fast-${k.toLowerCase()}`, label: `Fastest ${d[0].toUpperCase()}${d.slice(1)}${mode === 'lightsOut' ? ' Lights Out' : ''}`, format: 'time', order: 'asc' }
+  }),
+]
+
+function safely(fn) {
+  try {
+    return fn()
+  } catch (err) {
+    console.warn('[bloxity]', err?.message ?? err)
+    return undefined
+  }
+}
 
 export function init() {
   if (initialised) return
@@ -142,8 +172,18 @@ export function init() {
   }
 
   try {
-    const onLocalhost = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
-    SDK.init(onLocalhost ? { gameSlug: GAME_SLUG, portalUrl: 'https://bloxity.io' } : { gameSlug: GAME_SLUG })
+    SDK.init({ gameSlug: GAME_SLUG })
+    // Straight after init, before anything is loaded: this is what makes Boxity show its buttons.
+    safely(() => SDK.game.registerFeature('emotes'))
+    safely(() => SDK.game.registerFeature('walks'))
+    safely(() => SDK.ads.declareScreens({ lobby: {}, panel: {}, results: {}, gameplay: {} }))
+    safely(() => SDK.leaderboard.define(BOARDS))
+    safely(() => unsubscribers.push(SDK.ads.onBreakStart(() => emit(breakListeners, true)), SDK.ads.onBreakEnd(() => emit(breakListeners, false))))
+    safely(() =>
+      unsubscribers.push(
+        SDK.chat.onMessage((m) => emit(chatListeners, { userId: String(m.userId ?? '').replace(/^legion_/, ''), text: SDK.chat.bubbleText(m), isLocalPlayer: !!m.isLocalPlayer, seconds: SDK.chat.bubbleSeconds || 4 })),
+      ),
+    )
     SDK.game.loadingStep(`Loading ${GAME_TITLE}`)
 
     for (const key of Object.keys(SETTINGS)) {
@@ -178,12 +218,13 @@ export function init() {
     }
 
     unsubscribers.push(
-      SDK.player.onEvent((event) => {
+      SDK.player.onEvent((event, data) => {
         if (event === 'respawn_request') emit(respawnListeners)
+        else if (event === 'play_emote' && data) emit(emoteListeners, String(data))
+        else if (event === 'stop_emote') emit(emoteListeners, null)
       }),
     )
 
-    SDK.game.loadingStep('Building the island')
   } catch (err) {
     console.warn('[bloxity] init failed; running without the SDK', err)
     authState.ready = true
@@ -209,25 +250,13 @@ export function notifyFirstFrame() {
   if (!SDK) return
   try {
     SDK.game.loadingEnd()
-    SDK.game.gameplayStart()
   } catch {
     // Non-fatal.
   }
 }
 
 export function teardown() {
-  for (const off of unsubscribers.splice(0)) {
-    try {
-      off()
-    } catch {
-      // Tearing down anyway.
-    }
-  }
-  try {
-    sdk()?.game.gameplayEnd()
-  } catch {
-    // Non-fatal.
-  }
+  for (const off of unsubscribers.splice(0)) safely(off)
 }
 
 // --- Avatar accessors (null when the SDK is unavailable or the call throws) ---
@@ -258,17 +287,6 @@ export function getSkinTextureUrl() {
     return typeof url === 'string' && url ? url : null
   } catch {
     return null
-  }
-}
-
-export const canCustomize = () => typeof sdk()?.avatar?.toggleCustomizer === 'function'
-
-// Opens / closes the portal's avatar editor; edits come back through onAvatarChanged.
-export function toggleCustomizer() {
-  try {
-    sdk()?.avatar.toggleCustomizer()
-  } catch {
-    // Ignore.
   }
 }
 
@@ -305,14 +323,8 @@ export function launchRoomId() {
 // can't be found. A bare id needs the matchmaker's cross-pod directory (a plain joinById through
 // any relay would usually land on another pod); a relay~room id is joined through its relay.
 export async function locateRoom(id) {
-  const playUrl = (() => {
-    try {
-      return sdk()?.environment?.()?.playUrl
-    } catch {
-      return '' // Older SDK builds have no environment().
-    }
-  })()
-  if (!playUrl || !id) return null
+  const { playUrl } = boxityEnv()
+  if (!id) return null
   const base = playUrl.replace(/\/$/, '')
   const [relay, roomId] = id.includes('~') ? id.split('~', 2) : ['', id]
   if (relay) return { endpoint: `${base.replace(/^http/i, 'ws')}/v1/ws/${encodeURIComponent(relay)}`, roomId, relayRoomId: relay }
@@ -324,9 +336,9 @@ export async function locateRoom(id) {
 
 // Reports the room this player is in ('' = not in a joinable room), so the portal's friend invites
 // land in it.
-export function updateRoom(roomId) {
+export function updateRoom(roomId, squadId) {
   try {
-    sdk()?.game?.updateRoom?.(roomId)
+    sdk()?.game?.updateRoom?.(roomId, squadId)
   } catch {
     // Ignore.
   }
@@ -371,13 +383,149 @@ function estimatedReservedAreas(w, h) {
   ]
 }
 
-export function requestFullscreen(on) {
-  try {
-    const SDK = sdk()
-    if (!SDK) return
-    if (on) SDK.portal.requestFullscreen()
-    else SDK.portal.exitFullscreen()
-  } catch {
-    // Ignore.
+
+// Running inside Boxity? Then Boxity draws the menu, settings, invite and sign-in itself, and its
+// publishing rules forbid the game from drawing its own copies.
+export const embedded = () => !!safely(() => sdk()?.portal.isEmbeddedInLegion())
+export const showLogin = () => safely(() => sdk()?.auth.showAuthPopup())
+export const canLogin = () => !!sdk() && !embedded() && !authState.user
+export const getToken = () => safely(() => sdk()?.auth.getToken()) || ''
+
+// The game's own settings window writes through the SDK, so the portal and every other Boxity game
+// agree. Without the SDK the value is just applied.
+export function changeSetting(key, value) {
+  const next = coerceSetting(key, String(value))
+  if (settings[key] !== next) {
+    settings[key] = next
+    emit(settingListeners, key, next)
   }
+  safely(() => sdk()?.settings.set?.({ [key]: next }))
+}
+
+// A link that brings a friend into this hub.
+export function inviteLink(roomId) {
+  const link = safely(() => sdk()?.social.getInviteFriendsLink({ roomId }))
+  if (link) return link
+  const url = new URL(location.href)
+  url.search = roomId ? `?roomId=${encodeURIComponent(roomId)}` : ''
+  return url.href
+}
+// "Alex joined you": Boxity only shows it for the player's friends.
+export const playerJoined = (name) => safely(() => sdk()?.game.playerJoined(name))
+export const playerInRoom = (name) => safely(() => sdk()?.game.playerInRoom(name))
+export const gameplay = (on) => safely(() => (on ? sdk()?.game.gameplayStart() : sdk()?.game.gameplayEnd()))
+
+// Which of our screens is open, for Boxity's banners: 'gameplay' walking about, 'lobby' in a party,
+// 'panel' with a window open.
+let screenNow = ''
+export function screen(type) {
+  if (type === screenNow) return
+  screenNow = type
+  safely(() => sdk()?.ads.screen(type))
+}
+
+// --- Boxity party (friends who launched the game together) ---
+// Hosted games are seated together by the matchmaker; this only confirms where the player landed.
+export async function reportParty(roomId) {
+  try {
+    const party = await sdk()?.party?.getLaunch()
+    if (party) sdk().party.joined(roomId)
+  } catch {
+    // Playing alone.
+  }
+}
+
+// --- Rewarded videos: resolve to a single-use token for the server, or say why not ---
+export const adsAvailable = () => !!safely(() => sdk()?.ads.isAvailable())
+export async function rewardedAd(placement) {
+  const r = (await safely(() => sdk()?.ads.showRewarded(placement))) ?? { status: 'disabled' }
+  return r.status === 'completed' && r.rewardToken ? { token: r.rewardToken } : { reason: r.status }
+}
+export async function videoItems() {
+  const config = await safely(() => sdk()?.videoRewards.getConfig())
+  return config?.enabled ? config.items.filter((i) => i.enabled) : []
+}
+export async function watchItem(id) {
+  const r = (await safely(() => sdk()?.videoRewards.watchItem(id))) ?? { status: 'disabled' }
+  return r.status === 'completed' && r.rewardToken ? { token: r.rewardToken } : { reason: r.status, wait: r.retryAfterMs }
+}
+
+// Why a video did not count, in words.
+export const videoTrouble = (r) => (r.wait ? `Next video in ${Math.ceil(r.wait / 1000)} s` : 'No video right now. Try again later.')
+// How many times a video may bring the player back in one run, as Boxity's admins set it.
+export async function revivesPerRun() {
+  if (!adsAvailable()) return 0
+  const config = await safely(() => sdk()?.videoRewards.getConfig())
+  if (!config) return 1
+  return config.revive?.enabled === false ? 0 : config.revive?.perRun ?? 1
+}
+export async function watchRevive() {
+  const r = (await safely(() => sdk()?.videoRewards.watchRevive())) ?? { status: 'disabled' }
+  return r.status === 'completed' && r.rewardToken ? { token: r.rewardToken } : { reason: r.status, wait: r.retryAfterMs }
+}
+// The small offer now and then. Boxity decides when: call at a calm moment, at most every 10 s.
+export async function popupTurn() {
+  if (!adsAvailable()) return null
+  if (!(await safely(() => sdk()?.videoRewards.takePopupTurn()))) return null
+  const config = await safely(() => sdk()?.videoRewards.getConfig())
+  return { seconds: config?.popup?.showSec ?? 8, items: (config?.items ?? []).filter((i) => i.enabled) }
+}
+export const popupDismissed = () => safely(() => sdk()?.videoRewards.popupDismissed())
+
+// --- Looks ---
+// What the other players need to draw this one: the outfit key and the equipped ids.
+export function myLook() {
+  const equipped = getEquippedAvatar()
+  return {
+    outfitKey: safely(() => sdk()?.avatar.getOutfitKey?.()) || '',
+    equipped,
+    proportions: getProportions(),
+    skinUrl: getSkinTextureUrl(),
+  }
+}
+export function skinUrlFor(equipped) {
+  return safely(() => sdk()?.avatar.getSkinTextureUrlFor?.(equipped)) || null
+}
+// Boxity's character kit dresses the rig itself. Null = switched off or can't: use avatar/loader.js.
+export async function dressWithKit(root, outfitKey) {
+  try {
+    const kit = sdk()?.character
+    if (!kit?.canDress?.(outfitKey)) return null
+    return await kit.dress({ THREE, GLTFLoader, root, outfitKey })
+  } catch {
+    return null
+  }
+}
+export async function customCharacter(equipped) {
+  if (!equipped?.characterId || equipped.characterId === '-1') return null
+  try {
+    return (await sdk()?.avatar.getCharacterFor?.(equipped)) ?? null
+  } catch {
+    return null
+  }
+}
+
+// --- Emotes and walks: clips from Boxity's catalogue ---
+let catalogue = null
+export async function emoteClip(id) {
+  if (!sdk()) return null
+  catalogue ||= fetch(`${boxityEnv().apiUrl}/v1/avatar/emotes`)
+    .then((r) => r.json())
+    .then(({ emotes }) => new Map(emotes.map((e) => [String(e.id), e.clip])))
+    .catch(() => ((catalogue = null), new Map()))
+  return (await catalogue)?.get(String(id)) ?? null
+}
+export async function walkClip(walkId) {
+  if (!walkId || walkId === '-1') return null
+  try {
+    return (await sdk()?.avatar.getWalkById?.(walkId))?.clip ?? null
+  } catch {
+    return null
+  }
+}
+
+// Live Boxity events, for a small "2x Coins" note in the HUD. Rewards are the server's business.
+export function onEvents(fn) {
+  const off = safely(() => sdk()?.events?.onChange(fn))
+  return typeof off === 'function' ? off : () => {}
 }

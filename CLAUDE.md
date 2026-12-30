@@ -1,31 +1,27 @@
-# Bowling Roll
+# Don't Swim: the hub (client)
 
-## Repos
-- Frontend (this repo): `C:\ThreeJS\Bowling-roll\Bowling-roll`
-- Backend: `C:\ThreeJS\Bowling-roll\Bowling-roll-backend` (Colyseus + MongoDB game server, see its CLAUDE.md). "Backend" always means this folder; "frontend" means this repo. **The frontend no longer talks to it**: `net.js` was removed with the old game, so saving and multiplayer have to be rebuilt.
-- Reference game for Bloxity patterns: `C:\ThreeJS\Clean-leaves-for-loot\Clean-leaves-for-loot` (the avatar/ and bloxity.js code here was ported from it).
-- Gameplay reference for the new game: `C:\ThreeJS\Stone-Skipping` (Bowling Roll is the same game with a bowling ball and pins). The world spec is `BOWLING_WORLD.md`, the screenshots are indexed in `Reference-Screenshots/README.md`, and `BUILD_PROMPT.md` is the build plan.
+Three.js (vanilla) + Vite. The lobby where up to 20 players walk around, shop and form parties of up to 4. Server: `../Dont-swim-backend` (Colyseus + MongoDB, see its CLAUDE.md). The game behind the doors is in `src/game/` (see below); it plugs in through `src/match.js`.
 
-## Current state: empty base
-This repo was a boat-racing game. All of it has been removed because Bowling Roll is a new theme. What is left is the base to build on: **the player, the ground, material/texture helpers, physics and the sky**, drawn by a small `main.js`. There is no HUD, no windows, no audio, no networking, no saves and no game rules yet. The old code is not in the tree; it is in git `HEAD` (`git show HEAD:src/<file>`) apart from uncommitted edits made before the cleanup, so check there before rewriting something generic (windows shell, HUD, net, audio, eggs, pets).
-
-Three.js (vanilla, no React) + Vite + Rapier (`@dimforge/rapier3d-compat`, wasm inlined; `main.js` awaits its init at top level, hence `build.target: 'es2022'`). Everything is procedural (canvas textures); the only imported model is the Bloxity base rig `public/avatars/player.glb`. Font: Fredoka (loaded in `index.html`).
-
-- `npm run dev` / `npm run build`. `VITE_DEV_MODE=true` (see `.env.example`) skips the Bloxity SDK/CDN. Deploy: `.github/workflows/deploy.yml` uploads `dist/` to Bloxity Hosting (main = prod, dev = dev channel).
-- All tunables are in `src/config.js` (the rest of `src/` holds no theme values). It now has: identity (`GAME_SLUG`, `GAME_TITLE`, `DEV_MODE`), the ground (`BEACH`, `WATER`, `SPAWN`, `SPAWN_FACING`), `MODES`, `PHYSICS`, `PLAYER_DIMS`, the look (`RENDER`, `FOG`, `TIME_OF_DAY`, `LIGHT`, `CHARACTER_COLORS`, `MATERIAL_PBR`, `GRAPHICS_PRESETS`, `BLOOM`, `NEON`, `graphicsPreset`), `TOUCH`, `CAMERA`, `SETTINGS`, and the rig (`RIG*`, `PROPORTIONS`, `ANIM`).
-- All Bloxity SDK calls go through `src/bloxity.js` and must never throw (SDK may be blocked). It handles init/loading steps, auth (user/guest), settings (`graphics_quality`, `camera_sensitivity`, `show_fps`, `fullscreen`), avatar + proportion change events, the portal `respawn_request` event, the avatar customizer, and the matchmaker helpers the future net layer needs (`resolveServerEndpoint`, `locateRoom`, `updateRoom`).
+- `npm run dev` / `npm run build`. With the server running locally the dev page joins it directly (port 2567); without it the hub runs offline on the same rules (`src/net/local.js`, development only). Dev URL options: `?offline=1`, `?guest=1` (own save per tab), `?name=Ann`, `?roomId=`. Dev console: `__hub`.
+- **Hand-off:** `setMatchRunner(async (match, finish, { renderer }) => ...)` in `src/match.js` (documented there); `startMatch` / `returnToHub`. The hub frees its GPU memory while a match runs.
+- **Prices, rewards, chances:** `src/shared/economy.js`, a COPY. Edit `../Dont-swim-backend/src/shared` only. Never any Gems, Robux or other premium currency.
+- `src/config.js`: technical tunables (slug, physics, camera, graphics presets, network). `GAME_SLUG` must be the slug and hosting id registered on Boxity.
 
 ## Files (`src/`)
-- `main.js`: boot order = Bloxity SDK -> renderer -> Rapier -> sea + clouds, lighting, ground slab + colliders, player body -> avatar (async, swaps in when ready) -> loop (physics, interpolate player, avatar animator, camera, sea ripples, lighting, bloom render). `__game` (dev only) exposes `player`, `scene`, `renderer`, `camera`, `postfx`, `bodies`, `toggleMode`, `teleport(x, y, z, facing)` (facing `Math.PI` = north, -Z).
-- **Player**: `player.js` kinematic capsule + Rapier `KinematicCharacterController` (autostep, slopes, snap-to-ground, pushes dynamic bodies), own gravity/jump (coyote time + buffer). Feet position is `player.position`; `player.renderPosition` is interpolated for drawing. Falling below `PHYSICS.killY` respawns. `camera.js` third-person chase cam (boom, wheel zoom, wall clearance via `segmentClear`, speed FOV) and first person at the inner zoom end; `modes.js` `character` (avatar visible) / `player` (first person, avatar hidden), V toggles. `input.js` keyboard / mouse / pointer lock into `inputState`; `touch.js` + `touch.css` touch controls.
-- `avatar/`: `character.js` (player.glb or procedural fallback), `loader.js` (Bloxity cosmetics + proportions from the CDN, `cdn.js`), `rig.js` + `animator.js` (procedural idle/run/airborne/landing; tunables in `ANIM`).
-- **Physics**: `physics.js` Rapier world, fixed 60 Hz step with an accumulator; dynamic meshes bound via `bindMesh`/`addDynamic` are interpolated between ticks. Static geometry uses `addFixed` / `addFixedBoxFor`. `segmentClear` is the camera's ray against static colliders only.
-- **Ground**: `world.js` `buildGround(scene)` (the pale cracked-sand slab with rounded edge and a shallow-water band, through `buildSlab`), `landColliders()` (the slab's convex hull + an invisible fence on every edge), `createWorld(scene)` (the sea + clouds; `.update(dt, elapsed)` scrolls the ripples, `.setSeaColor`). The slab outline is `BEACH` in config; the new lego-style lobby will replace it.
-- **Sky and light**: `lighting.js` sky shader, stars, PMREM environment, shadowed sun following the player, fog, day/night blend (N). `addLamp` and `setMoods(sky)` are unused hooks. `postfx.js` bloom (EffectComposer: HDR half-float render -> UnrealBloomPass -> OutputPass), on for the High/Ultra presets only (`BLOOM`; threshold 2.0 so sunlit surfaces never bloom).
-- **Materials and textures**: `textures.js` canvas painters (cracked sand, water ripples, grass/tiles/crates/planks, outlined text, soft dots, sparkles, ...) and `toTexture` / `mulberry32`. `propkit.js` shared prop helpers: `std`, `glow`, `neon(color, k)` (unlit, HDR-bright with bloom; switched by `setNeonBloom`), `put`, `solidBox` / `solidPole` colliders, `label` (outlined text sprite, repainted once Fredoka loads). `bake.js` merges a Group's static meshes to one mesh per material (draw-call saver; unused so far).
-- Controls: WASD/arrows, Shift sprint, Space jump, mouse look (click grabs the cursor = pointer lock, Esc releases it, then Esc opens the portal menu), wheel zoom, V mode, N day/night, R respawn. Never bind P (CrazyGames: Boxity's pause menu).
-- Graphics: `graphicsPreset(name)` in config resolves the preset; on coarse pointers the default is Medium and every preset is capped by `MOBILE_GRAPHICS_CAP` (DPR 1.5, 1024 shadow map, no bloom), because the Bloxity SDK sends `High` itself.
-- Boxity layout (required to publish, docs.bloxity.io Platform UI rules): Boxity draws the menu / pause menu, chat, emotes, avatar editor, invite, leaderboard and sign-in itself in a toolbar in the top-left corner with the chat feed under it, so the game never draws those buttons and keeps any HUD out of those rectangles (`bloxity.onReservedAreas`).
+- `main.js` boot and loop; `player.js` + `collide.js` movement against boxes and cylinders (no physics engine); `camera.js`, `input.js`, `touch.js`.
+- `hub/`: `world.js` assembles; `room.js`, `props.js`, `doors.js`, `pool.js`, `worm.js`, `boards.js`, `items.js` (3D models of everything ownable, also photographed for the menus by `photo.js`); `people.js` other players; `fx.js` one particle batch; `quality.js` presets + automatic scaling.
+- **Lighting is baked:** `light.js` is the only light model, `bake.js` stores it in vertex colours. Static things go through `Bake.add` (one mesh per group), never as separate lit meshes. No shadows or extra lights.
+- `avatar/actor.js`: one character (local, remote, medic). Dressed by Boxity's character kit when it is on, else `loader.js`.
+- `net/net.js` connection, reconnection, rooms. `ui/`: `hud.js`, `windows.js` (lazy), `style.css`. `audio/`: `audio.js` is the only thing that plays sound, `synth.js` generates all of it.
+- `bloxity.js`: every Boxity SDK call; must never throw. `boxityEnv.js`: the only place Boxity addresses come from.
+- Inside Boxity the platform draws menu, settings, invite, chat, emotes and sign-in, and forbids the game's own (publishing rule), so the gear and Invite Friends are hidden there. Never bind P.
+- Not used by the hub, left from the project template: `world.js`, `lighting.js`, `postfx.js`, `physics.js`, `modes.js`, `propkit.js`, `bake.js` (in `src/`), and the Rapier dependency.
+
+## The game (`src/game/`)
+- `runner.js` registers it with the doors, `play.js` is one visit (join, loop, leave), `index.js` the game loop, `link.js` the line to the game room or, without a server, the same rules running in the page.
+- **All rules are shared and live on the server side:** `src/shared/game/` is a COPY. `core.js` runs a game, `move.js` a body, `worm.js` the monster, `gen.js` + `twists.js` + `stages/` the halls, `campaign.js` + `daily.js` the progress. Never decide a catch, a payout or a purchase in the browser.
+- `world/` halls, water, air (one shared light and fog model in `air.js`: every material goes through `inAir`), `worm/` how it looks and feels, `players/` everybody else, `ui/` HUD and windows, `sound/` all generated in a worker.
+- Test page without the hub: `game.html` (`?stage=7 ?dark ?coins=5000 ?lag=80 ?beast ?worm=0 ?auto=safe`, backquote shows numbers).
 
 ## Mobile & responsive (required for every change)
 The game must play on phones and tablets (portrait and landscape) as well as desktop. Treat a feature as unfinished until it works on touch and on a small screen.
