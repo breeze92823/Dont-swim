@@ -18,7 +18,7 @@ Three.js (vanilla) + Vite. The lobby where up to 20 players walk around, shop an
 - Not used by the hub, left from the project template: `world.js`, `lighting.js`, `postfx.js`, `physics.js`, `modes.js`, `propkit.js`, `bake.js` (in `src/`), and the Rapier dependency.
 
 ## The game (`src/game/`)
-- `runner.js` registers it with the doors, `play.js` is one visit (join, loop, leave), `index.js` the game loop, `link.js` the line to the game room or, without a server, the same rules running in the page.
+- `runner.js` registers it with the doors, `play.js` is one visit (join, loop, leave), `index.js` the game loop, `link.js` the line to the game (over the hub connection, `net.openGame`: never open a second one, Boxity's relay refuses it) or, without a server, the same rules running in the page.
 - **All rules are shared and live on the server side:** `src/shared/game/` is a COPY. `core.js` runs a game, `move.js` a body, `worm.js` the monster, `gen.js` + `twists.js` + `stages/` the halls, `campaign.js` + `daily.js` the progress. Never decide a catch, a payout or a purchase in the browser.
 - `world/` halls, water, air (one shared light and fog model in `air.js`: every material goes through `inAir`), `worm/` how it looks and feels, `players/` everybody else, `ui/` HUD and windows, `sound/` all generated in a worker.
 - Test page without the hub: `game.html` (`?stage=7 ?dark ?coins=5000 ?lag=80 ?beast ?worm=0 ?auto=safe`, backquote shows numbers).

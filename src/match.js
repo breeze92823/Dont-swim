@@ -3,7 +3,7 @@
 //   setMatchRunner(async (match, finish, { renderer }) => { ... })
 //       Call once at start-up from the match code. It is run on every party member's client when their
 //       party teleports, with the hub already asleep and its GPU memory freed.
-//       match  = { seat: a place in the game room (net.joinSeat), missing when there is none,
+//       match  = { game: the id of the game they have a place in (net.openGame), missing when there is none,
 //                  mode: 'normal' | 'lightsOut' | 'monster', difficulty: 'easy' | 'medium' | 'hard',
 //                  lightsOut: boolean, partyId: string, players: [{ id, name, leader }] }
 //       finish = returnToHub, below.  renderer = the hub's THREE.WebGLRenderer, free to use until then.

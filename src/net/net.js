@@ -9,7 +9,7 @@ import * as bloxity from '../bloxity.js'
 
 const listeners = new Map()
 let room = null // Colyseus room
-let client = null // and the client that joined it: the same server
+let wire = null // the game's share of the connection, while in one
 let local = null
 let relay = ''
 let wanted = false // false once we leave on purpose
@@ -38,8 +38,17 @@ export const net = {
   get roomId() {
     return room?.roomId ?? ''
   },
-  // A place in another room on the hub's own server (a game, see src/game/play.js).
-  joinSeat: (seat) => client.consumeSeatReservation(seat),
+  // The game behind a door talks over this same connection (messages 'g'): Boxity's relay does not
+  // let everybody open a second one. fn(event, ...): 'message' type m | 'drop' | 'back' | 'gone'
+  openGame(fn) {
+    const mine = room
+    wire = fn
+    return {
+      id: net.sessionId,
+      send: (type, m) => room === mine && net.status === 'online' && room.send('g', [type, m]),
+      close: () => wire === fn && (wire = null),
+    }
+  },
   connect,
   leave() {
     wanted = false
@@ -112,7 +121,7 @@ async function join(Client) {
   const options = joinOptions()
   // (location.hostname: a phone opening the page from this PC needs the PC's address too.)
   if (direct()) {
-    client = new Client(`ws://${location.hostname}:2567`)
+    const client = new Client(`ws://${location.hostname}:2567`)
     const id = params.get('roomId')
     if (id) {
       try {
@@ -130,8 +139,7 @@ async function join(Client) {
     try {
       const at = await bloxity.locateRoom(wantedRoom)
       if (at) {
-        client = new Client(at.endpoint)
-        const r = await client.joinById(at.roomId, options)
+        const r = await new Client(at.endpoint).joinById(at.roomId, options)
         relay = at.relayRoomId || ''
         return r
       }
@@ -140,8 +148,7 @@ async function join(Client) {
     }
   }
   const { endpoint, relayRoomId } = await bloxity.resolveServerEndpoint(bloxity.authState.user?._id)
-  client = new Client(endpoint) // a new one per endpoint
-  const r = await client.joinOrCreate(NET.room, options)
+  const r = await new Client(endpoint).joinOrCreate(NET.room, options) // a new Client per endpoint
   relay = relayRoomId || ''
   return r
 }
@@ -153,6 +160,7 @@ function attach(r) {
   net.sessionId = r.sessionId
   r.onStateChange(() => emit('state'))
   for (const type of ['profile', 'boards', 'result', 'startMatch']) r.onMessage(type, (m) => emit(type, m))
+  r.onMessage('g', ([type, m]) => wire?.('message', type, m))
   r.onMessage('hello', (m) => {
     net.clockOffset = m.now - Date.now()
     emit('hello', m)
@@ -168,15 +176,21 @@ function attach(r) {
   r.onMessage('drain', () => {
     if (room === r) r.leave()
   })
-  r.onDrop?.(() => room === r && setStatus('reconnecting'))
+  r.onDrop?.(() => {
+    if (room !== r) return
+    setStatus('reconnecting')
+    wire?.('drop')
+  })
   r.onReconnect?.(() => {
     if (room !== r) return
     net.sessionId = r.sessionId
     setStatus('online')
+    wire?.('back')
   })
   r.onLeave(() => {
     if (room !== r) return
     room = null
+    wire?.('gone')
     emit('state')
     if (!wanted) return
     setStatus('reconnecting')

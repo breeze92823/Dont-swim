@@ -58,32 +58,83 @@ export function soloLink({ level = 'easy', lightsOut = false, variant, withWorm 
   }
 }
 
-// room: an accepted seat (net.joinSeat)
-export function roomLink(room) {
+// open: net.openGame. Resolves once the game has said welcome.
+export function gameLink(open) {
   const inbox = new Inbox()
+  const players = new Map()
   let offset = 0 // server clock - ours, ms
   let best = Infinity
   let pingIn = 0
   let gap = 0
   let lastSnap = 0
   let bye = null
+  let welcomed = null
+  let givingUp = 0
+  const lost = () => {
+    if (link.status === 'gone') return
+    link.status = 'gone'
+    clearTimeout(givingUp)
+    line.close()
+    inbox.put('lost', {})
+  }
+  const hear = {
+    welcome(m) {
+      link.id = m.id
+      link.level = m.level
+      link.lightsOut = m.lightsOut
+      link.variant = m.variant
+      link.week = m.week
+      link.monster = m.monster
+      if (best === Infinity) offset = m.now - Date.now()
+      welcomed?.(link)
+    },
+    pong(m) {
+      const rtt = performance.now() - m.a
+      link.rtt = rtt
+      if (rtt > best) return
+      best = rtt
+      offset = m.now + rtt / 2 - Date.now()
+    },
+    players(m) {
+      for (const id in m.set) players.set(id, m.set[id])
+      for (const id of m.gone) players.delete(id)
+      link.knobs = m.knobs
+    },
+    snap(m) {
+      // How uneven the line is decides how far behind the others are drawn.
+      const now = performance.now()
+      if (lastSnap) {
+        const g = Math.min(400, now - lastSnap)
+        gap += (g - gap) * (g > gap ? 0.2 : 0.02)
+      }
+      lastSnap = now
+      link.delay += (Math.min(0.32, 0.04 + Math.max(0.06, gap / 1000) + Math.min(0.15, link.rtt / 2000)) - link.delay) * 0.05
+      inbox.put('snap', m)
+    },
+    bye: () => bye?.(),
+  }
+  const line = open((event, type, m) => {
+    if (event === 'message') return hear[type] ? hear[type](m) : inbox.put(type, m)
+    if (event === 'gone') return lost()
+    // ('drop' comes again for every attempt that fails: the clock starts with the first.)
+    if (link.status === 'gone' || (event === 'drop' && link.status === 'reconnecting')) return
+    clearTimeout(givingUp)
+    link.status = event === 'back' ? 'online' : 'reconnecting'
+    // The place is kept for 20 s; after that there is nothing to come back to.
+    if (event === 'drop') givingUp = setTimeout(lost, 22000)
+  })
   const link = {
-    id: room.sessionId,
+    id: line.id,
     solo: false,
-    drop: () => room.connection.close(4010), // for tests: cut the line without a goodbye
     status: 'online',
     delay: 0.12,
     rtt: 0,
+    knobs: '',
+    players,
     clock: () => (Date.now() + offset) / 1000,
-    get players() {
-      return room.state?.players ?? null
-    },
-    get knobs() {
-      return room.state?.knobs ?? ''
-    },
     read: () => inbox.read(),
     send(type, m) {
-      if (link.status === 'online') room.send(type, m)
+      if (link.status === 'online') line.send(type, m)
     },
     update(dt) {
       if ((pingIn -= dt) > 0) return
@@ -98,64 +149,17 @@ export function roomLink(room) {
       link.send('quit', {})
       await Promise.race([said, new Promise((r) => setTimeout(r, 2500))])
       link.status = 'gone'
-      room.leave()
+      clearTimeout(givingUp)
+      line.close()
     },
   }
-  const ready = new Promise((done, fail) => {
-    room.onMessage('welcome', (m) => {
-      link.level = m.level
-      link.lightsOut = m.lightsOut
-      link.variant = m.variant
-      link.week = m.week
-      link.monster = m.monster
-      if (best === Infinity) offset = m.now - Date.now()
-      done(link)
-    })
-    setTimeout(() => fail(new Error('no welcome')), 8000)
+  return new Promise((done, fail) => {
+    welcomed = done
+    setTimeout(() => {
+      if (welcomed !== done || link.level) return
+      line.close()
+      fail(new Error('no welcome'))
+    }, 8000)
+    line.send('ready', {})
   })
-  room.onMessage('pong', (m) => {
-    const rtt = performance.now() - m.a
-    link.rtt = rtt
-    if (rtt > best) return
-    best = rtt
-    offset = m.now + rtt / 2 - Date.now()
-  })
-  room.onMessage('snap', (m) => {
-    // How uneven the line is decides how far behind the others are drawn.
-    const now = performance.now()
-    if (lastSnap) {
-      const g = Math.min(400, now - lastSnap)
-      gap += (g - gap) * (g > gap ? 0.2 : 0.02)
-    }
-    lastSnap = now
-    link.delay += (Math.min(0.32, 0.04 + Math.max(0.06, gap / 1000) + Math.min(0.15, link.rtt / 2000)) - link.delay) * 0.05
-    inbox.put('snap', m)
-  })
-  room.onMessage('bye', () => bye?.())
-  room.onMessage('drain', () => inbox.put('drain', {}))
-  room.onMessage('*', (type, m) => inbox.put(type, m))
-  // The room keeps a place for 20 s; after that there is nothing to come back to.
-  let givingUp = 0
-  const lost = () => {
-    if (link.status === 'gone') return
-    link.status = 'gone'
-    clearTimeout(givingUp)
-    inbox.put('lost', {})
-  }
-  room.onDrop?.(() => {
-    // (Called again for every attempt that fails: the clock starts with the first.)
-    if (link.status !== 'online') return
-    link.status = 'reconnecting'
-    givingUp = setTimeout(() => {
-      lost()
-      if (room.reconnection) room.reconnection.enabled = false
-    }, 22000)
-  })
-  room.onReconnect?.(() => {
-    clearTimeout(givingUp)
-    if (link.status !== 'gone') link.status = 'online'
-  })
-  room.onLeave(lost)
-  room.onError((code, message) => console.info('[game] room error', code, message))
-  return ready
 }

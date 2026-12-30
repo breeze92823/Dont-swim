@@ -1,4 +1,4 @@
-// One visit to the game: from the hub's teleport until the player is back. Joins the seat that the
+// One visit to the game: from the hub's teleport until the player is back. Takes the place that the
 // hub kept, runs the loop with the hub's renderer, and leaves nothing behind.
 import { audio } from '../audio/audio.js'
 import { inMatch } from '../match.js'
@@ -8,20 +8,18 @@ import { createQuality } from '../hub/quality.js'
 import { net, playerName } from '../net/net.js'
 import { newProfile } from '../shared/rules.js'
 import { createGame } from './index.js'
-import { roomLink, soloLink } from './link.js'
+import { gameLink, soloLink } from './link.js'
 import { hash } from './players/crowd.js'
-
-const timeout = (ms) => new Promise((_, fail) => setTimeout(() => fail(new Error('too slow')), ms))
 
 let profile = null
 net.on('profile', (p) => (profile = p))
 
 async function connect(match) {
-  if (match.seat && net.status !== 'offline') {
+  if (match.game && net.status !== 'offline') {
     try {
-      return await roomLink(await Promise.race([net.joinSeat(match.seat), timeout(9000)]))
+      return await gameLink(net.openGame)
     } catch (err) {
-      console.warn('[game] no game room, playing alone:', err?.message ?? err)
+      console.warn('[game] no game, playing alone:', err?.message ?? err)
     }
   }
   // Nobody to play with and nothing to save to, but the doors still lead somewhere.
@@ -32,7 +30,6 @@ async function connect(match) {
 export async function play(match, finish, { renderer }) {
   audio.mute(true)
   const link = await connect(match)
-  const tellHub = () => net.roomId && link.send('hub', { room: net.roomId, sid: net.sessionId })
   let over = false
   const game = createGame({ renderer, link, seed: hash(playerName()), leave })
   const quality = createQuality(renderer, (preset, name) => {
@@ -42,8 +39,6 @@ export async function play(match, finish, { renderer }) {
   quality.set(bloxity.settings.graphics_quality)
   const offs = [
     bloxity.onSetting((k, v) => k === 'graphics_quality' && quality.set(v)),
-    // The hub line was cut and made anew: the game has to know where to pay.
-    net.on('joined', tellHub),
   ]
 
   let last = performance.now()
