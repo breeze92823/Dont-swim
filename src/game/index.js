@@ -126,7 +126,6 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     onChange(on) {
       shopOpen = on
       hud.root.classList.toggle('has-window', on)
-      bloxity.screen(on ? 'panel' : 'gameplay')
     },
   })
   // Windows and the death screen have buttons to click.
@@ -236,7 +235,6 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
   let blind = false
   let shownDrums = ''
   let wormName = ''
-  let resultsFor = 0
   let offer = null // a video for something: { what, placement | item, text, left (s) }
   let popupIn = 25
   let rerolled = ''
@@ -568,9 +566,6 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       sound.play('clear', { bus: 'ui' })
       fx.confetti(b.x, b.y + 2.6, b.z)
       view.glide()
-      // 'results' for Boxity's banners while the card is up; the player can walk on all the while.
-      bloxity.screen('results')
-      resultsFor = 5
       if (m.coins > 0 && bloxity.adsAvailable()) offer = { what: 'double', placement: 'double-coins', text: `Watch a video: +${m.coins} Coins more`, left: 45 }
       if (m.stage === STAGES.length && progress.best[m.stage]) windows.prize(STAR, 'You found the way out!', 'Twenty stages, and daylight at the end of the last tunnel. What lies behind it has no end, and changes every week.', '#ffd951', 9)
       running = 0
@@ -1208,7 +1203,6 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     if (started && !dead && !held && !paused) running += dt
     safeFor = Math.max(0, safeFor - dt)
     boosted = Math.max(0, boosted - dt)
-    if (resultsFor > 0 && (resultsFor -= dt) <= 0 && !shopOpen) bloxity.screen('gameplay')
     if (offer && (offer.left -= dt) <= 0) offer = null
     if ((popupIn -= dt) <= 0) void maybePopup()
     clue(dt)

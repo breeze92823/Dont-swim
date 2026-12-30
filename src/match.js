@@ -32,6 +32,7 @@ export async function startMatch(match) {
   current = match
   await hooks.sleep(match) // the teleport transition
   bloxity.gameplay(true)
+  bloxity.screen('gameplay') // the door's 'lobby' banners would otherwise stay up for the whole match
   await (runner ?? placeholder)(match, returnToHub, { renderer: hooks.renderer })
 }
 

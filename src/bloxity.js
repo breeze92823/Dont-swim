@@ -176,7 +176,7 @@ export function init() {
     // Straight after init, before anything is loaded: this is what makes Boxity show its buttons.
     safely(() => SDK.game.registerFeature('emotes'))
     safely(() => SDK.game.registerFeature('walks'))
-    safely(() => SDK.ads.declareScreens({ lobby: {}, panel: {}, results: {}, gameplay: {} }))
+    safely(() => SDK.ads.declareScreens({ lobby: {}, panel: {}, gameplay: {} }))
     safely(() => SDK.leaderboard.define(BOARDS))
     safely(() => unsubscribers.push(SDK.ads.onBreakStart(() => emit(breakListeners, true)), SDK.ads.onBreakEnd(() => emit(breakListeners, false))))
     safely(() =>
@@ -421,6 +421,8 @@ let screenNow = ''
 export function screen(type) {
   if (type === screenNow) return
   screenNow = type
+  // No banners while playing: take down the last screen's before reporting this one.
+  if (type === 'gameplay') safely(() => sdk()?.ads.hideScreen())
   safely(() => sdk()?.ads.screen(type))
 }
 
