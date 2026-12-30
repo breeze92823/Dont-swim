@@ -60,7 +60,7 @@ export function createDeath(root, { back }) {
       }))
       title.textContent = 'The worm got you'
       row.replaceChildren(...hearts(left, of))
-      line.textContent = out ? 'That was your last heart. Your streak is over, but you keep everything else and your hearts refill.' : left === 1 ? 'One heart left.' : `${left} hearts left.`
+      line.textContent = out ? 'That was your last heart. Back to the start of the stage (in long stages: half way), with full hearts. You keep your Coins, stars and items.' : left === 1 ? 'One heart left.' : `${left} hearts left.`
       label = out ? 'Start again' : 'Try again'
       card.hidden = false
       card.style.visibility = ''

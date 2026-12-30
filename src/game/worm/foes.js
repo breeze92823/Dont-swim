@@ -8,7 +8,7 @@ const NAMES = ['x', 'y', 'z', 'yaw', 'mouth', 'tilt', 'state', 'target', 'lungin
 const none = { x: 0, y: -9, z: -999, yaw: 0, mouth: 0, tilt: 0, state: 'lurk', target: '', lunging: 0, speed: 0 }
 
 // What is heard, for those who can't: shown when captions are on.
-const HEARD = { rise: 'Water rises', roused: 'It is awake', warn: 'Growling', lunge: 'It strikes', miss: 'Teeth snap', snap: 'Teeth snap', sink: 'It sinks away', notice: 'It has heard you', fright: 'It flinches' }
+const HEARD = { rise: 'Water rises', roused: 'It is awake', warn: 'Growling', lunge: 'It strikes', miss: 'Teeth snap', snap: 'Teeth snap', sink: 'It sinks away', notice: 'It has heard you', fright: 'It flinches', shadow: 'Bubbles', tremble: 'The pipe trembles', leap: 'It leaps', ram: 'A blow from below' }
 
 // caption(text, x, z)
 export function createFoes(scene, { ripples, fx, sound, view, caption }) {
@@ -88,11 +88,13 @@ export function createFoes(scene, { ripples, fx, sound, view, caption }) {
         eyes.x = me.x
         eyes.y = me.y + 1.3
         eyes.z = me.z
-        f.view.update(dt, k, time, (mine || held) && !dead ? eyes : null, !!f.step.lunging && f.step.state === 'strike')
+        f.view.update(dt, k, time, (mine || held) && !dead ? eyes : null, (!!f.step.lunging && (f.step.state === 'strike' || f.step.state === 'snatch')) || f.step.state === 'leap')
         const n = f.view.now
         f.wake -= dt
         if (f.wake < 0 && n.y > level - 1.5) {
           const fast = f.last.speed > 2.5
+          // Lying in wait: a few bubbles over it, for whoever looks before they jump.
+          if (f.last.state === 'ambush') fx.bubbles(n.x, level - 0.15, n.z, 3, 0.7), fx.spray(n.x, level + 0.05, n.z, 2)
           f.wake = fast ? 0.12 : 0.45
           ripples.add(n.x, n.z, (fast ? 2.9 : 2.2) * f.size, fast ? 1.5 : 1.8, fast ? 0.8 : 0.4)
         }
@@ -120,6 +122,30 @@ export function createFoes(scene, { ripples, fx, sound, view, caption }) {
         ripples.splash(e.x, e.z, 3.8)
         fx.splash(e.x, e.z, 0.55)
         view.shake(0.3 * close)
+      } else if (e.type === 'shadow') {
+        // The only sign of an ambush: small, and right where it is.
+        sound.play('bubbles', { at, reach: 26, gain: 0.8, rate: 0.8 * rate })
+        ripples.add(e.x, e.z, 2.6, 2.2, 0.8)
+        fx.bubbles(e.x, me.y > 0 ? -0.2 : -1, e.z, 8, 0.9)
+      } else if (e.type === 'tremble') {
+        sound.play('clank', { at, reach: 34, rate: 0.7 })
+        sound.play('groan', { at, reach: 34, gain: 0.8, rate: 1.6 })
+        for (let i = 0; i < 4; i++) fx.dust(e.x, 1.1, e.z + (i - 1.5) * 1.2, 3)
+        if (e.id === me.id) view.shake(0.35)
+      } else if (e.type === 'ram') {
+        sound.play('gate', { at, reach: 44, rate: 1.4 })
+        sound.play('surge', { at, reach: 40, rate: 1.4 })
+        ripples.splash(e.x, e.z, 5)
+        fx.splash(e.x, e.z, 0.9)
+        view.shake(0.8 * close)
+      } else if (e.type === 'leap') {
+        sound.play('lunge', { at, reach: 50, rate: 1.1 * rate })
+        sound.play('splash', { at, reach: 50, rate: 0.9 })
+        ripples.splash(e.x, e.z, 6)
+        fx.splash(e.x, e.z, 1)
+        view.shake(close)
+        glance = 1
+        glanceAt = foes[e.k ?? 0]
       } else if (e.type === 'lunge') {
         sound.play('lunge', { at, reach: 46, rate })
         sound.play('splash', { at, reach: 46 })
@@ -164,8 +190,11 @@ export function createFoes(scene, { ripples, fx, sound, view, caption }) {
           dread = Math.max(dread, 0.9)
           chase = 1
           panic = Math.max(panic, clamp01(1 - d / 11) * 0.5)
-        } else if (last.state === 'strike' && mine) f = dread = chase = panic = 1
-        else if (last.state === 'watch') {
+        } else if ((last.state === 'strike' || last.state === 'leap' || last.state === 'snatch') && mine) f = dread = chase = panic = 1
+        else if (last.state === 'shake' && mine) {
+          f = Math.max(f, 0.6)
+          dread = Math.max(dread, 0.9)
+        } else if (last.state === 'watch') {
           f = Math.max(f, 0.2 + 0.35 * near)
           dread = Math.max(dread, 0.75)
         } else if (last.state === 'lose' && mine) {

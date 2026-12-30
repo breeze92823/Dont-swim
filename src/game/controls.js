@@ -90,7 +90,7 @@ export function createControls(canvas, root, on) {
     return b
   }
   const dive = button('dive', 'Dive', (b) => b.classList.toggle('on', (diveTouch = !diveTouch)))
-  const sprint = button('sprint', 'Sprint', (b) => b.classList.toggle('on', (sprintTouch = !sprintTouch)))
+  const sprint = button('sprint', 'Swim faster', (b) => b.classList.toggle('on', (sprintTouch = !sprintTouch)))
   button('view', 'Change view', () => on.view())
   const pebble = button('throw', 'Throw a pebble', () => on.throw('pebble'))
   button('flare', 'Throw your flare', () => on.throw('flare'))
@@ -112,6 +112,8 @@ export function createControls(canvas, root, on) {
       inputState.jump = false
       input.hold = jumpHeld
       input.sprint = inputState.sprint || sprintTouch
+      if (body.mode !== 'swim' && sprintTouch) sprint.classList.toggle('on', (sprintTouch = false))
+      sprint.classList.toggle('off', body.mode !== 'swim') // there is no running on land
       if (body.mode !== 'swim' && diveTouch) dive.classList.toggle('on', (diveTouch = false))
       input.dive = diveKey || diveTouch
       dive.classList.toggle('off', body.mode !== 'swim')

@@ -182,3 +182,10 @@ body:not(.touch-ui) .g-btn { display: none !important; }
 .g-mark p { margin: 0 0 4px; padding: 5px 10px; max-width: 210px; border-radius: 11px; background: rgba(255, 255, 255, 0.95); color: #14161f; -webkit-text-stroke: 0; font-size: 14px; font-weight: 700; white-space: normal; text-align: center; line-height: 1.15; }
 .g-caps { position: absolute; left: 50%; top: 36%; transform: translateX(-50%); padding: 5px 12px; border-radius: 8px; background: rgba(5, 8, 10, 0.72); font-size: clamp(15px, 2vmax, 20px); white-space: nowrap; }
 @media (max-width: 420px) { .g-shade .tab { padding: 4px 9px 2px; font-size: 15px; } }
+
+/* The wheels that open the way out */
+.g-locks { position: absolute; left: 50%; top: calc(max(env(safe-area-inset-top, 0px), var(--g-top, 0px)) + 50px); transform: translateX(-50%); display: flex; align-items: center; gap: 5px; font-size: 15px; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 4px #11151b; }
+.g-locks[hidden], .is-dead .g-locks, .is-beast .g-locks { display: none; }
+.g-locks i { width: 13px; height: 13px; border: 3px solid #11151b; border-radius: 50%; background: #d23b28; }
+.g-locks i.open { background: #5fdc6b; }
+.g-locks span { margin-left: 3px; }

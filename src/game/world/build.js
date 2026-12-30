@@ -260,6 +260,44 @@ export function createWorld() {
       group.add(m)
       return m
     })
+    // The wheels that open the way out, on a post with a lamp: red, then green. As many as can be
+    // needed; where they stand is only known once the run has begun.
+    const locks = []
+    let bars = null
+    let barsUp = 0
+    if (course.locks) {
+      const post = lit()
+      post.post(0, 0, [[0, 0.2], [0.85, 0.16]], 8, '#6b777b')
+      post.post(-0.62, 0, [[0, 0.05], [2.7, 0.04]], 6, '#6b777b')
+      const rim = lit()
+      rim.shape(new TorusGeometry(0.5, 0.075, 7, 20), [0, 0, 0], '#e8a51c', { rot: [Math.PI / 2, 0, 0] })
+      for (let i = 0; i < 3; i++) rim.shape(new CylinderGeometry(0.04, 0.04, 1, 6), [0, 0, 0], '#b97d10', { rot: [0, (i * Math.PI) / 3, Math.PI / 2] })
+      const bulb = (color) => {
+        const p = new Panels(shining, 1)
+        p.shape(new SphereGeometry(0.17, 8, 6), [-0.62, 2.8, 0], color)
+        return p.geometry()
+      }
+      const shapes = { post: post.geometry(), rim: rim.geometry(), red: bulb('#ff2a18'), green: bulb('#46f07a') }
+      const most = course.locks.slots.length * (course.locks.together ? course.routes.length : 1)
+      for (let i = 0; i < most; i++) {
+        const g = new Group()
+        const wheel = new Mesh(shapes.rim, mat.plain)
+        wheel.position.y = 1
+        const red = new Mesh(shapes.red, mat.glow)
+        const green = new Mesh(shapes.green, mat.glow)
+        g.add(new Mesh(shapes.post, mat.plain), wheel, red, green)
+        g.visible = false
+        group.add(g)
+        locks.push({ g, wheel, red, green })
+      }
+      const b = lit()
+      for (let x = -E.half + 0.35; x < E.half; x += 0.7) b.post(x, 0, [[0, 0.075], [E.height, 0.075]], 6, '#5d686c')
+      for (const y of [0.5, 3.2, 6]) b.box(-E.half, E.half, y, y + 0.22, -0.12, 0.12, '#4a5458', 'xXyYzZ', 3)
+      bars = new Mesh(b.geometry(), mat.plain)
+      bars.name = 'bars'
+      bars.position.set(E.x, DECK, -L - 0.3)
+      group.add(bars)
+    }
     let eggs = null
     if (course.eggs?.length) {
       const p = new Panels((x, y, z, nx, ny, nz, out) => {
@@ -368,6 +406,22 @@ export function createWorld() {
       // solids: only the course being played moves
       update(dt, time, solids, sunk, eye, dyn) {
         if (dyn) {
+          locks.forEach((l, i) => {
+            const w = dyn.wheels[i]
+            l.g.visible = !!w
+            if (!w) return
+            const on = dyn.open[w.k]
+            l.g.position.set(w.x, w.y, w.z)
+            l.red.visible = !on
+            l.green.visible = !!on
+            if (dyn.working === i && !on) l.wheel.rotation.y += dt * 3 // somebody is at it
+            else l.wheel.rotation.y += ((on ? 9 : 0) - l.wheel.rotation.y) * (1 - Math.exp(-4 * dt))
+          })
+          if (bars) {
+            barsUp = Math.max(0, Math.min(1, barsUp + (dyn.left ? -dt * 3 : dt / 1.6)))
+            bars.position.y = DECK + barsUp * barsUp * (E.height + 0.6)
+            bars.visible = barsUp < 1
+          }
           wheels.forEach((w, i) => (w.rotation.y += ((dyn.valves[i]?.turned ? 5.2 : 0) - w.rotation.y) * (1 - Math.exp(-3 * dt))))
           if (eggs) {
             course.eggs.forEach((e, i) => {

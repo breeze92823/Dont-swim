@@ -19,6 +19,7 @@ export function createHud(act) {
   const hint = h('div.g-hint', { hidden: true })
   const life = h('div.g-hearts')
   const fear = h('div.g-fear')
+  const locks = h('div.g-locks', { hidden: true })
   const dark = h('div.g-dark')
   const slot = (key, icon, id) => {
     const el = h(`div.g-item${id ? '.tap' : ''}`, { hidden: true }, h('u', {}, key), h('span', { html: icon }), h('b'))
@@ -39,7 +40,7 @@ export function createHud(act) {
   let shownCoins = 0
   const prompt = h('button.g-prompt', { hidden: true, onclick: () => act.use() })
   const banner = h('div.g-banner')
-  const root = h('div', { id: 'game-ui' }, h('div.g-frame'), fear, dark, time, life, title, h('div.g-dot'), h('div.g-bars', {}, air, stamina), bar2, purse, goal, caps, offer, side, prompt, hint, banner)
+  const root = h('div', { id: 'game-ui' }, h('div.g-frame'), fear, dark, time, locks, life, title, h('div.g-dot'), h('div.g-bars', {}, air, stamina), bar2, purse, goal, caps, offer, side, prompt, hint, banner)
   const net = h('div.g-net', { hidden: true })
   // Back to the hub: asks once more, because it ends the run.
   let sure = 0
@@ -118,6 +119,14 @@ export function createHud(act) {
       if (offerText.textContent === t) return
       offerText.textContent = t
       offer.hidden = !t
+    },
+    // The wheels that still bar the way out: open[i] = turned.
+    setLocks(open) {
+      const k = open.map((o) => (o ? 1 : 0)).join('')
+      if (locks.dataset.k === k) return
+      locks.dataset.k = k
+      locks.hidden = !open.length
+      locks.replaceChildren(...open.map((o) => h(`i${o ? '.open' : ''}`)), h('span', {}, open.every(Boolean) ? 'Exit open' : `${open.filter(Boolean).length}/${open.length} valves`))
     },
     setCount: (text) => (time.textContent = text),
     // The shop is only near the keeper.

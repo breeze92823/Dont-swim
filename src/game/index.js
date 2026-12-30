@@ -12,6 +12,7 @@ import { h } from '../ui/dom.js'
 import { EQUIPMENT, MEDIC, RARITY, SKINS, VIDEO_ITEMS } from '../shared/economy.js'
 import { gateLeft, starsOf } from '../shared/game/campaign.js'
 import { FINDS, QUESTS, todays } from '../shared/game/daily.js'
+import { WHEEL } from '../shared/game/locks.js'
 import { BUBBLE, F, HEARTS, PUSH, hallId, topStage } from '../shared/game/core.js'
 import { Dynamics } from '../shared/game/dynamics.js'
 import { FLARE } from '../shared/game/flare.js'
@@ -503,7 +504,13 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     hall(m) {
       dyn.load(m.dyn)
       const at = { x: m.x, z: m.z }
-      if (m.type === 'valve') sound.play('lever', { at, reach: 60 })
+      if (m.type === 'lock') {
+        sound.play('lever', { at, reach: 70 })
+        sound.play('gate', { gain: m.left ? 0.4 : 1, rate: m.left ? 1.3 : 0.9 })
+        fx.confetti(m.x, DECK + 1.6, m.z)
+        say(m.left ? `${m.left} more ${m.left === 1 ? 'valve' : 'valves'} to open the exit` : 'The exit is open!', 3.4)
+        caption('A valve opens', m.x, m.z)
+      } else if (m.type === 'valve') sound.play('lever', { at, reach: 60 })
       else if (m.type === 'snap') {
         sound.play('crack', { at, reach: 34 })
         fx.dust(m.x, DECK, m.z, 10)
@@ -526,11 +533,23 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
         if (!from) return
         things.bubble({ x: from.x, y: from.y + 1.4, z: from.z }, m.yaw, foes.foes[m.hit])
         sound.play('bubbles', { at: { x: from.x, z: from.z }, reach: 34 })
+      } else if (m.a === 'wheel') {
+        const w = dyn.wheels[m.w]
+        if (!w) return
+        dyn.working = m.w
+        if (m.id === ME) working = WHEEL.time
+        sound.play('groan', { at: { x: w.x, z: w.z }, reach: 60, rate: 2.2 })
       } else if (m.a === 'hook' && who) sound.play('hiss', { at: { x: who.body.x, z: who.body.z }, reach: 30, rate: 2 })
       else if (m.a === 'cleared' && who) {
         fx.confetti(who.body.x, who.body.y + 2.4, who.body.z)
         sound.play('coin', { at: who.body, reach: 40 })
       }
+    },
+    // Turned it, or let go of it.
+    wheel(m) {
+      working = 0
+      dyn.working = -1
+      if (!m.ok) say('Stay at the wheel until it opens', 1.8)
     },
     pushed(m) {
       if (held || dead) return
@@ -544,6 +563,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       b.sinceGround = 1
       strokes.struck()
       view.shake(0.5)
+      if (m.worm) say('It hit the pipe! Jump when it trembles', 3)
       const who = crowd.get(m.by)?.name
       if (who) say(`${who} pushed you!`)
     },
@@ -747,6 +767,16 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       lowest = b.z
       stuckFor = 0
     } else stuckFor += dt
+    // At the bars, with wheels left to find: the nearest of them glints.
+    if (dyn.left && (b.z < -course.hall.length + 9 || stuckFor > 60)) {
+      if ((clueIn -= dt) > 0) return
+      clueIn = 3
+      const w = dyn.wheels.filter((q) => !dyn.open[q.k]).sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]
+      if (!w) return
+      for (let i = 0; i < 9; i++) fx.glint(w.x + (Math.random() - 0.5) * 1.6, w.y + 1 + Math.random() * 2.4, w.z + (Math.random() - 0.5) * 1.6)
+      sound.play('clank', { at: { x: w.x, z: w.z }, reach: 90, gain: 1, rate: 1.4 })
+      return
+    }
     if (stuckFor < 90 || (clueIn -= dt) > 0) return
     clueIn = 4
     const ahead = course.platforms.filter((p) => p.lane && p.lane !== 'hidden' && p.z < b.z - 4 && p.z > b.z - 26).sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]
@@ -762,6 +792,8 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     if (!flare && flares.near(b.x, b.y, b.z)?.n) return 'flare'
     const at = (id) => Math.hypot(b.x - SPOTS[id].x, b.z - SPOTS[id].z) < SPOTS[id].r
     if (area === 'hall') {
+      rusty = working > 0 ? -1 : dyn.wheels.findIndex((w) => !dyn.open[w.k] && Math.hypot(w.x - b.x, w.z - b.z) < WHEEL.reach && Math.abs(w.y - b.y) < 1.5)
+      if (rusty >= 0) return 'lock'
       const i = dyn.valves.findIndex((v) => Math.hypot(v.x - b.x, v.z - b.z) < 2.3)
       wheel = i
       return i >= 0 && !(dyn.valves[i].once && dyn.valves[i].turned) ? 'wheel' : ''
@@ -780,8 +812,11 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     windows.show('shop')
   }
   let wheel = -1
+  let rusty = -1 // the wheel for the way out that is within reach
+  let working = 0 // s left of turning it
   const SAY = {
-    wheel: () => 'Turn the valve',
+    lock: () => 'Turn the valve: it will hear you',
+    wheel: () => 'Turn the water valve',
     shop: () => 'Shop',
     quests: () => (todays(progress, clock() * 1000) ? 'Daily Quests' : 'Pull the lever'),
     desk: () => 'Talk to the keeper',
@@ -852,6 +887,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
   function useSpot() {
     if (spot === 'shop' || spot === 'desk') return windows.show('shop')
     if (spot === 'quests') return todays(progress, clock() * 1000) ? windows.show('quests') : pages.roll()
+    if (spot === 'lock') return report(true), link.send('turn', { w: rusty })
     if (spot === 'wheel') return link.send('turn', { i: wheel })
     if (spot === 'chest') return link.send('chest', {})
     if (spot === 'gate') return link.send(me?.coins ? 'gate' : 'home', {})
@@ -1029,9 +1065,13 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     if (beast) return t ? 'Swim close to a swimmer, then the pebble button strikes' : 'Swim close to a swimmer, then click to strike. Shift: faster. C: rise and stare'
     if (held || dead) return ''
     if (area === 'spawn' && !known.has('go')) return t ? 'Left thumb: move. Right side: look.' : 'WASD: move. Click, then move the mouse to look.'
+    if (working > 0) return `Turning the valve... ${Math.ceil(working)}`
     if (hunted && chases <= 2) return 'It heard you! Get out of the water!'
     if (b.mode === 'swim' && swamOnce < 2.5) return 'Swim at an edge to climb out'
-    if (b.mode === 'swim' && swamOnce < 6 && !known.has('dive')) return t ? 'Arrow button: dive, to be quieter' : 'Hold C: dive, to be quieter. Shift: faster, but loud'
+    if (b.mode === 'swim' && swamOnce < 6 && !known.has('dive')) return t ? 'Arrow button: dive, to be quieter' : 'Hold C: dive, to be quieter. Shift: swim faster, but loud'
+    if (area === 'hall' && dyn.left && b.z < -course.hall.length + 9) return `The exit is barred: ${dyn.left} more ${dyn.left === 1 ? 'valve' : 'valves'} to find. Listen for the clank`
+    if (area === 'hall' && course.stage === 1 && running < 9) return 'Find 3 valves to open the exit. Bubbles in a gap? Wait before you jump'
+    if (area === 'hall' && b.on?.pipe && !known.has('pipe') && running < 90) return 'If the pipe trembles, jump!'
     if (area === 'hall' && flare && !known.has('flare') && running > 3 && running < 12) return t ? 'Flare button: throw your light ahead, then pick it up again' : '2: throw your light ahead, then pick it up again'
     if (area === 'hall' && b.mode === 'ground' && stones && !known.has('throw') && running > 4 && running < 14) return t ? 'Pebble button: a splash far away draws it off' : 'Click: throw a pebble. A splash far away draws it off'
     return ''
@@ -1206,6 +1246,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     if (offer && (offer.left -= dt) <= 0) offer = null
     if ((popupIn -= dt) <= 0) void maybePopup()
     clue(dt)
+    working = Math.max(0, working - dt)
     tankFor = Math.max(0, tankFor - dt)
     if (bubbleIn > 0 && (bubbleIn -= dt) <= 0) showItems()
     if (gateUp > 0 && here.gate.visible) {
@@ -1359,6 +1400,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       if (beast) hud.setStamina(power, power < 0.3)
       else hud.setStamina(b.stamina / (SWIM.stamina * (b.can?.stamina ?? 1)), b.tired)
       hud.hint(hints())
+      hud.setLocks(area === 'hall' && !beast ? dyn.open : [])
       hud.setPrompt(spot && !shopOpen ? SAY[spot]() : '', spot && !controls.touch ? 'F' : '')
       controls.setPush(!!victim())
       hud.setShop(nearShop() && !beast)
@@ -1398,6 +1440,8 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       get snaps() { return snaps },
       stats: () => ({ ...overlay.last, stage: course.stage, hall: course.index, area, mode: b.mode, done: area === 'exit', dead, held: !!held, running, hearts, stones, flare, fear: mood.fear, worm: foes.first()?.state, next: !!next?.view, spot, mates: crowd.mates.size, seen: [...crowd.mates.values()].filter((m) => m.seen).length, ping: link.rtt, delay: link.delay, net: link.status }),
       auto(id) {
+        // The pilot does not look for wheels.
+        if (link.core) for (const w of link.core.hallOf(link.core.players.get(ME)).dyn.wheels) link.core.hallOf(link.core.players.get(ME)).dyn.unlock(w.k, w)
         const r = course.routes.find((x) => x.id === id)
         pilot = new Pilot([...(b.z > 20 ? [[0, 28]] : []), [0, 6], [r.path[0][0] * 0.3, -3], ...r.path, [course.hall.exit.x, -course.hall.length - 5]])
       },
