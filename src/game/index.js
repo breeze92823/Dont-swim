@@ -230,6 +230,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
   let lastMode = ''
   let damp = 0
   let spot = '' // what F would use here
+  let reached = 1 // the furthest stage of this run
   let valve = 1 // the stage the Stage Valve points at
   let turning = 0
   let safeFor = 0
@@ -411,6 +412,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       here.shutter.visible = false
       here.down = 0
     }
+    if (m.reached) hud.setReached((reached = m.reached))
     if (m.worm) say('You are the worm. Stay out of sight', 4)
     if (!m.stay) place(b, m.x, m.y, m.z, m.facing)
     else place(b, b.x, SPAWN_POINT.y, b.z, b.facing)
@@ -460,6 +462,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
     moved(m) {
       if (hallId(m.stage, m.hall) !== tag) return
       scene(m)
+      if (m.reached) hud.setReached((reached = m.reached))
       flare = m.flare
       if (flare) inHand = 'flare'
       showItems()
@@ -798,13 +801,13 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       wheel = i
       return i >= 0 && !(dyn.valves[i].once && dyn.valves[i].turned) ? 'wheel' : ''
     }
-    if (area === 'spawn') return at('valve') && progress.highest > 1 ? 'valve' : at('shop') ? 'shop' : at('quests') ? 'quests' : ''
+    if (area === 'spawn') return at('valve') && top() > 1 ? 'valve' : at('shop') ? 'shop' : at('quests') ? 'quests' : ''
     if (area !== 'tunnel') return ''
     if (!solids.byId.gate.off && at('gate')) return 'gate'
     if (chestShut && at('chest')) return 'chest'
     return at('desk') ? 'desk' : ''
   }
-  const top = () => topStage(progress)
+  const top = () => Math.min(reached, topStage(progress))
   const nameOf = (stage) => STAGES[stage - 1]?.name ?? 'Endless'
   const nearShop = () => area === 'spawn' || area === 'tunnel'
   function openShop() {

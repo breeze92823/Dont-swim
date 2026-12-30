@@ -44,15 +44,16 @@ export function createHud(act) {
   const net = h('div.g-net', { hidden: true })
   // Back to the hub: asks once more, because it ends the run.
   let sure = 0
+  let reached = 1
   const home = h('button.g-home', { ariaLabel: 'Back to the hub', onclick() {
     if (sure) return act.leave()
-    home.textContent = 'Leave?'
+    home.textContent = reached > 1 ? 'Leave? You start at Stage 1 again' : 'Leave?'
     home.classList.add('sure')
     sure = setTimeout(() => {
       sure = 0
       home.textContent = 'Hub'
       home.classList.remove('sure')
-    }, 3000)
+    }, 4000)
   } }, 'Hub')
   if (act.leave) root.append(home)
   root.append(net)
@@ -128,6 +129,8 @@ export function createHud(act) {
       locks.hidden = !open.length
       locks.replaceChildren(...open.map((o) => h(`i${o ? '.open' : ''}`)), h('span', {}, open.every(Boolean) ? 'Exit open' : `${open.filter(Boolean).length}/${open.length} valves`))
     },
+    // The furthest stage of this run: leaving gives it up.
+    setReached: (stage) => (reached = stage),
     setCount: (text) => (time.textContent = text),
     // The shop is only near the keeper.
     setShop: (near) => (side.firstChild.hidden = !near),

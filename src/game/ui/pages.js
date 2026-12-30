@@ -96,7 +96,9 @@ export function nearestGoal(p, now, gateLeft) {
   const gate = gateLeft(g, g.highest)
   if (g.cleared >= g.highest && gate && p.coins / gate > 0.5) return `${fmt(Math.max(0, gate - p.coins))} more Coins for the next gate`
   if (open) return `${QUESTS[open.id].text(open.goal, { ...g, highest: open.stage || g.highest })}${open.goal > 1 ? ` (${Math.floor(open.n)}/${open.goal})` : ''}`
-  const missing = starsOf(g.highest).find((s) => !(g.stars[g.highest] ?? []).includes(s))
-  if (missing) return `Stage ${g.highest} star: ${STAR_NAME[missing].toLowerCase()}`
+  // The first stage with a star left: every run begins at Stage 1.
+  const at = Array.from({ length: g.highest }, (_, i) => i + 1).find((n) => starsOf(n).some((s) => !(g.stars[n] ?? []).includes(s)))
+  const missing = at && starsOf(at).find((s) => !(g.stars[at] ?? []).includes(s))
+  if (missing) return `Stage ${at} star: ${STAR_NAME[missing].toLowerCase()}`
   return gate ? `${fmt(gate)} Coins open the next gate` : ''
 }
