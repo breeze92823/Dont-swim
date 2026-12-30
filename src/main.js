@@ -7,6 +7,7 @@ import { audio } from './audio/audio.js'
 import { addShake, setCameraSensitivity, setShakeAllowed, setZoom, setZoomNudge, turnCamera, updateCamera } from './camera.js'
 import { inputState, install as installInput, onKey, onTap } from './input.js'
 import { installTouch } from './touch.js'
+import { escFreedPointer, freePointer, installPointer, keepPointerFree } from './pointer.js'
 import { placePlayer, player, respawn, setMovement, updatePlayer } from './player.js'
 import { onPref } from './prefs.js'
 import { connectHub, inMatch, startMatch } from './match.js'
@@ -64,6 +65,7 @@ addEventListener('resize', resize)
 quality.set(bloxity.settings.graphics_quality)
 
 installInput(renderer.domElement)
+installPointer(renderer.domElement)
 installTouch()
 audio.install()
 audio.music('hub')
@@ -112,6 +114,7 @@ bloxity.onChat((m) => {
 let adBreak = false
 bloxity.onAdBreak((on) => {
   adBreak = on
+  if (on) freePointer()
   audio.mute(on || inMatch())
 })
 
@@ -127,6 +130,7 @@ async function getWindows() {
       toast: (...a) => hud.toast(...a),
       onChange(open) {
         windowOpen = open
+        if (open) freePointer()
         refreshScreen()
       },
     })
@@ -146,7 +150,9 @@ onKey('KeyG', () => show('shop'))
 onKey('KeyE', () => show('bag'))
 onKey('KeyF', () => usePrompt())
 onKey('Enter', () => document.activeElement === document.body && usePrompt())
-onKey('Escape', () => (windowOpen ? windows.close() : bloxity.showMenu()))
+keepPointerFree(() => windowOpen || adBreak)
+// The Esc that lets go of the mouse does nothing else; Boxity's menu is the next one.
+onKey('Escape', () => escFreedPointer() || (windowOpen ? windows.close() : bloxity.showMenu()))
 const refreshScreen = () => !inMatch() && bloxity.screen(windowOpen ? 'panel' : myDoor >= 0 ? 'lobby' : 'gameplay')
 
 bloxity.onSetting((key, value) => {

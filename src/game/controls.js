@@ -2,6 +2,7 @@
 // input.js and touch.js; the game adds its own keys and buttons and takes them away again.
 import { inputState, onTap, setTouchMove } from '../input.js'
 import { COARSE_POINTER } from '../config.js'
+import { freePointer, installPointer, pointerLocked, pointerRefused } from '../pointer.js'
 import { h } from '../ui/dom.js'
 import { FLARE_ICON } from './ui/hud.js'
 
@@ -71,28 +72,13 @@ export function createControls(canvas, root, on) {
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(jumpButton, t, () => (jumpHeld = false))
   }
 
-  // Mouse: a click takes the pointer, so looking round needs no button. Esc gives it back.
-  let refused = false
-  const locked = () => document.pointerLockElement === canvas
-  listen(canvas, 'pointerdown', (e) => {
-    if (e.pointerType !== 'mouse') return
-    if (locked()) return e.button === 0 && on.throw()
-    try {
-      canvas.requestPointerLock?.()?.catch?.(() => (refused = true)) // dragging still looks round
-    } catch {
-      refused = true
-    }
-  })
+  // Mouse: pointer.js captures it; once captured a click throws.
+  installPointer(canvas)
+  listen(canvas, 'pointerdown', (e) => e.pointerType === 'mouse' && e.button === 0 && pointerLocked() && on.throw())
   // Without a captured mouse, a plain click throws and a drag looks round.
   let mouse = false
-  let known = false // refused before this click, not by it
-  listen(window, 'pointerdown', (e) => ((mouse = e.pointerType === 'mouse'), (known = refused)), true)
-  off.push(onTap(() => known && mouse && on.throw()))
-  listen(document, 'mousemove', (e) => {
-    if (!locked()) return
-    inputState.look.dx += e.movementX
-    inputState.look.dy += e.movementY
-  })
+  listen(window, 'pointerdown', (e) => (mouse = e.pointerType === 'mouse'), true)
+  off.push(onTap(() => pointerRefused() && mouse && on.throw()))
 
   const button = (name, label, press) => {
     const b = h(`button.g-btn.${name}`, { ariaLabel: label, html: SVG[name] })
@@ -138,7 +124,7 @@ export function createControls(canvas, root, on) {
     },
     dispose() {
       for (const f of off.splice(0)) f()
-      if (locked()) document.exitPointerLock()
+      freePointer()
       setTouchMove(0, 0)
       sprint.remove()
     },

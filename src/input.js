@@ -1,6 +1,6 @@
 // Keyboard and mouse. Everything (touch.js too) ends up in `inputState`, so game code never asks
 // where it came from. Mouse: hold any button on the world and drag to look, a plain click taps
-// (onTap), the wheel zooms. The cursor stays free for the HUD.
+// (onTap), the wheel zooms. A click also captures the mouse (pointer.js) until Esc.
 export const inputState = {
   move: { x: 0, z: 0 }, // x = strafe (+ right), z = forward
   look: { dx: 0, dy: 0 }, // pixels since the camera last read them
@@ -64,7 +64,8 @@ export function install(canvas) {
 
   let drag = null
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'mouse' || drag) return
+    // A captured mouse (pointer.js) has no cursor to drag or to tap with.
+    if (e.pointerType !== 'mouse' || drag || document.pointerLockElement) return
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, moved: false, button: e.button }
     canvas.setPointerCapture?.(e.pointerId)
   })

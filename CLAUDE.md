@@ -8,7 +8,7 @@ Three.js (vanilla) + Vite. The lobby where up to 20 players walk around, shop an
 - `src/config.js`: technical tunables (slug, physics, camera, graphics presets, network). `GAME_SLUG` must be the slug and hosting id registered on Boxity.
 
 ## Files (`src/`)
-- `main.js` boot and loop; `player.js` + `collide.js` movement against boxes and cylinders (no physics engine); `camera.js`, `input.js`, `touch.js`.
+- `main.js` boot and loop; `player.js` + `collide.js` movement against boxes and cylinders (no physics engine); `camera.js`, `input.js`, `touch.js`; `pointer.js` mouse capture for hub and game (click takes it, the Esc that frees it never opens Boxity's menu; anything with buttons registers `keepPointerFree`).
 - `hub/`: `world.js` assembles; `room.js`, `props.js`, `doors.js`, `pool.js`, `worm.js`, `boards.js`, `items.js` (3D models of everything ownable, also photographed for the menus by `photo.js`); `people.js` other players; `fx.js` one particle batch; `quality.js` presets + automatic scaling.
 - **Lighting is baked:** `light.js` is the only light model, `bake.js` stores it in vertex colours. Static things go through `Bake.add` (one mesh per group), never as separate lit meshes. No shadows or extra lights.
 - `avatar/actor.js`: one character (local, remote, medic). Dressed by Boxity's character kit when it is on, else `loader.js`.

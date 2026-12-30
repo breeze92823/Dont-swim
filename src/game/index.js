@@ -7,6 +7,7 @@ import { PerspectiveCamera } from 'three'
 import { Actor } from '../avatar/actor.js'
 import * as bloxity from '../bloxity.js'
 import { onPref, prefs } from '../prefs.js'
+import { keepPointerFree } from '../pointer.js'
 import { h } from '../ui/dom.js'
 import { EQUIPMENT, MEDIC, RARITY, SKINS, VIDEO_ITEMS } from '../shared/economy.js'
 import { gateLeft, starsOf } from '../shared/game/campaign.js'
@@ -128,6 +129,8 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       bloxity.screen(on ? 'panel' : 'gameplay')
     },
   })
+  // Windows and the death screen have buttons to click.
+  const keepCursor = keepPointerFree(() => windows.isOpen() || dead)
   liveView = view
   view.calm = prefs.calm
   let advert = false
@@ -1422,6 +1425,7 @@ export function createGame({ renderer, link, seed = 0, leave = null }) {
       removeEventListener('resize', resize)
       if (liveView === view) liveView = null
       for (const f of offs) f?.()
+      keepCursor()
       controls.dispose()
       sound.dispose()
       overlay.dispose()
